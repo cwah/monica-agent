@@ -1,0 +1,134 @@
+# Household profile - invented sample data. A real household's profile goes in
+# seed/private/household.yaml (gitignored), which the loader prefers.
+#
+# The source of truth for household configuration. On first run, `seed.loader`
+# validates this into a HouseholdProfile and pushes it to Notion.
+
+adults: 2
+
+infants:
+  - feeding_style: combination
+    introduced_allergens: []
+    notes: >-
+      Eating solids: purees and soft finger foods. Set a portion aside before
+      salting or saucing.
+
+cooks_per_week: 3
+leftover_nights_per_cook: 1
+default_batch_scale: 2 # every recipe is cooked as a double batch
+
+preferred_cuisines: [korean, japanese, chinese, thai, vietnamese, asian_other]
+# Applies to Recipe.effort_minutes: hands-on time where recorded, elapsed
+# time otherwise. Recipe sites do not publish hands-on time.
+max_effort_minutes: 30        # preferred on any day
+weeknight_effort_limit: 45    # anything longer waits for a weekend
+weekend_effort_limit: 120     # Saturdays and Sundays can take a project
+prefer_single_vessel: true
+require_complete_meal: true # protein + vegetable + carbohydrate in one dish
+
+# Seasonality and reheat quality are PREFERENCES, scored by the planner, not
+# gates. Both used to exclude recipes outright, which cut the autumn pool from
+# 15 to 5 and made the plan near-forced.
+#
+# - Seasonality is judged per ingredient, not from a recipe's label. Anything
+#   year-round or with a good frozen version (corn, peas, spinach, green beans)
+#   costs nothing; only genuinely season-bound produce with no substitute does.
+#   See src/monica/ingredients.py.
+# - Reheat quality: the aim is roughly one dish a week that keeps, not three.
+#   A dish that must be eaten fresh is nudged down, never refused.
+#
+# Weights live in src/monica/graph/nodes/planner.py, deliberately module-level
+# so they are easy to find and tune.
+
+# Applies only to recipes the agent proposes. Anything already in the recipe box
+# is user-vetted and exempt - see Recipe.meets_quality_floor.
+min_source_stars: 4.5
+min_source_reviews: 100
+
+never_order:
+  - bread # bought from a local bakery. Bagels are a separate, allowed item.
+
+store:
+  name: Whole Foods Market
+  location: Downtown
+  # Street address lives in seed/private/local.yaml (gitignored) - see loader.load_household.
+  fulfillment: pickup
+  order_weekdays: [6, 2] # Sunday and Wednesday (Mon=0)
+  order_covers_days: 4
+
+  # Google Calendar display names. Trips come from a TripIt-synced calendar;
+  # since TripIt has no usable API they arrive as ordinary all-day events, and
+  # the calendar they are on is what marks them as travel.
+  calendars: [Kids, Family Shared Events, Trips]
+  trip_calendars: [Trips]
+
+# An event must eat this much of the 5-8pm window before it counts as dinner
+# elsewhere. A 30-minute pickup at 5pm on a weekday is not "eating out";
+# treating it as one left two free evenings in an ordinary week.
+dinner_block_minutes: 60
+
+# Routine logistics that never displace dinner, however long they run.
+ignore_event_patterns:
+  - daycare
+  - drop off
+  - pickup
+  - lesson
+
+# TripIt syncs flight segments, not trips. Travel-calendar events closer
+# together than this are one trip, so the days between an outbound and a
+# return count as away.
+trip_merge_gap_days: 10
+
+# TripIt only syncs trips it has bookings for, so camping, road trips and
+# driving to family never reach the Trips calendar. Mark those as an ALL-DAY
+# event on any calendar Monica reads, with one of these words in the title.
+trip_event_patterns:
+  - camping
+  - vacation
+  - road trip
+  - out of town
+  - staying with
+  - away
+
+dietary_rules:
+  - id: dairy_free
+    kind: exclude
+    severity: hard
+    rationale: >-
+      Dairy-free household, but substitution is easy and acceptable for butter,
+      milk and yogurt. A recipe is only blocked when dairy is structural - cream
+      sauces, gratins, cheese-bound bakes - where removing it breaks the dish.
+    ingredient_patterns:
+      - butter
+      - " milk"
+      - yogurt
+      - cream
+      - parmesan
+      - cheese
+      - mozzarella
+      - ricotta
+    allows_substitution: true
+    accepted_substitutes:
+      - Earth Balance vegan buttery sticks
+      - 365 unsweetened original almond yogurt
+      - oat milk
+      - nutritional yeast
+
+  - id: coconut_fat_cadence
+    kind: limit_cadence
+    severity: hard
+    rationale: >-
+      Coconut milk and cream are high in saturated fat. At most one batch per
+      fortnight; since a batch feeds two nights, that is one coconut-based cook
+      every two weeks.
+    ingredient_patterns:
+      - coconut milk
+      - coconut cream
+      - coconut oil
+    max_occurrences: 1
+    window_days: 14
+
+  - id: prefer_asian
+    kind: prefer
+    severity: soft
+    rationale: Prefer Asian recipes where the rest of the constraints allow.

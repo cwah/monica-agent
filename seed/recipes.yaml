@@ -1,0 +1,444 @@
+# Sample recipe library: published recipes with invented household notes.
+#
+# Every recipe here is user_vetted: true - a human put it in the box, so the
+# 4.5-star/100-review floor does not apply (that floor exists to filter recipes
+# the *agent* proposes).
+#
+# `modifications` mirror the private notes on each NYT recipe page, and map to
+# the Household Modifications callout block in Notion. The base ingredient list
+# is never edited to absorb them - see models/recipe.py for why.
+#
+# Ingredient lines carry `raw` verbatim for auditability. Where `amount`/`unit`
+# are omitted, the line is unmeasurable ("Salt and pepper", "Olive oil") and is
+# carried to the list as a reminder rather than summed.
+
+recipes:
+  - id: sheet-pan-japchae
+    title: Sheet-Pan Japchae
+    source_url: https://cooking.nytimes.com/recipes/1025197-sheet-pan-japchae
+    author: Eric Kim
+    servings: 4
+    total_minutes: 30
+    vessel: sheet_pan
+    proteins: [beef]
+    cuisine: korean
+    seasons: [fall, winter, spring]
+    reheat_quality: good
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 2
+    tags: [complete_meal]
+    baby_notes: >-
+      Roasted vegetables are soft enough to serve as is. Cut the noodles short
+      and set some beef aside before the sauce goes on.
+    ingredients:
+      - { raw: "1 (10-ounce) package frozen chopped spinach, thawed and squeezed dry", name: frozen chopped spinach, amount: 10, unit: oz, category: frozen }
+      - { raw: "8 ounces shiitake mushrooms, stemmed and thinly sliced", name: shiitake mushrooms, amount: 8, unit: oz, category: produce }
+      - { raw: "1 orange or yellow bell pepper, thinly sliced", name: yellow bell pepper, amount: 1, unit: count, category: produce }
+      - { raw: "Olive oil", name: olive oil, category: pantry, assumed_staple: true }
+      - { raw: "Salt and black pepper", name: salt, category: pantry, assumed_staple: true }
+      - { raw: "2 garlic cloves, minced", name: garlic, amount: 2, unit: clove, category: produce }
+      - { raw: "2 tablespoons plus 1 teaspoon soy sauce", name: soy sauce, amount: 2.33, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "1 packed tablespoon dark brown sugar", name: dark brown sugar, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "1 tablespoon maple syrup", name: maple syrup, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "1 tablespoon toasted sesame seeds", name: sesame seeds, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "6 ounces dangmyeon (sweet potato noodles)", name: dangmyeon sweet potato noodles, amount: 6, unit: oz, category: pantry }
+    modifications:
+      - note: |-
+          Add beef: ½ lb stew beef in thin strips, marinated with a little soy
+          sauce and ½ inch of smashed ginger, then seared hot for a few minutes.
+        recorded_at: 2026-08-06
+        source: manual
+        add_ingredients:
+          - { raw: "1/2 lb stew beef", name: stew beef, amount: 0.5, unit: lb, category: meat }
+          - { raw: "1 1.5-inch slice peeled ginger", name: fresh ginger, amount: 1, unit: count, category: produce }
+      - note: |-
+          Use fresh spinach instead of frozen, and add snap peas and carrots.
+        recorded_at: 2025-09-29
+        source: manual
+        remove_ingredients: [frozen chopped spinach]
+        add_ingredients:
+          - { raw: "fresh spinach", name: fresh spinach, amount: 10, unit: oz, category: produce }
+          - { raw: "sugar snap peas", name: sugar snap peas, amount: 8, unit: oz, category: produce }
+          - { raw: "carrots, thinly sliced", name: carrots, amount: 2, unit: count, category: produce }
+
+  - id: citrus-soy-chicken-ramen
+    title: Citrus-Soy Chicken Ramen
+    source_url: https://cooking.nytimes.com/recipes/1026647-citrus-soy-chicken-ramen
+    author: Christian Reynoso
+    servings: 4
+    total_minutes: 35
+    vessel: one_pot
+    proteins: [chicken]
+    cuisine: japanese
+    seasons: [fall, winter]
+    # Noodles bloat in broth overnight. Storing broth and noodles separately
+    # works, but it is real day-two effort, so this is 'acceptable', not 'good'.
+    reheat_quality: acceptable
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    tags: [complete_meal]
+    baby_notes: Shredded chicken and soft onion, without the broth.
+    ingredients:
+      - { raw: "1 (2-pound) rotisserie chicken", name: rotisserie chicken, amount: 1, unit: count, category: prepared }
+      - { raw: "Salt and pepper", name: salt, category: pantry, assumed_staple: true }
+      - { raw: "2 tablespoons olive oil", name: olive oil, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "3 heads garlic, halved crosswise", name: garlic, amount: 3, unit: head, category: produce }
+      - { raw: "2 large yellow onions, unpeeled, quartered", name: yellow onions, amount: 2, unit: count, category: produce }
+      - { raw: "1 small bunch cilantro", name: cilantro, amount: 1, unit: bunch, category: produce }
+      - { raw: "3 tablespoons soy sauce", name: soy sauce, amount: 3, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "6 to 8 ounces thin dried noodles (ramen, lo mein or soba)", name: dried ramen noodles, amount: 8, unit: oz, category: pantry }
+      - { raw: "2 limes, cut in half", name: limes, amount: 2, unit: count, category: produce }
+      - { raw: "2 lemons, cut in half", name: lemons, amount: 2, unit: count, category: produce }
+      - { raw: "Sesame seeds or toasted sesame oil, for serving", name: sesame seeds, category: pantry, assumed_staple: true }
+    modifications:
+      - note: >-
+          Add a green vegetable to round it out. Cook noodles fresh each night
+          rather than storing them in the broth.
+        recorded_at: 2026-09-23
+        source: manual
+
+  - id: japanese-ground-beef-curry
+    title: Japanese Ground Beef Curry
+    source_url: https://cooking.nytimes.com/recipes/770863996-japanese-ground-beef-curry
+    author: Amelia Rampe
+    servings: 5
+    total_minutes: 50
+    vessel: skillet
+    proteins: [beef]
+    cuisine: japanese
+    seasons: [fall, winter]
+    reheat_quality: improves
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    tags: [complete_meal]
+    baby_notes: >-
+      Set aside some potato, carrot and peas before the roux goes in.
+    ingredients:
+      - { raw: "2 tablespoons neutral oil", name: neutral oil, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "1 pound ground beef", name: ground beef, amount: 1, unit: lb, category: meat }
+      - { raw: "Salt and pepper", name: salt, category: pantry, assumed_staple: true }
+      - { raw: "1 large yellow onion, chopped", name: yellow onions, amount: 1, unit: count, category: produce }
+      - { raw: "1 large garlic clove, minced", name: garlic, amount: 1, unit: clove, category: produce }
+      - { raw: "1 (1-inch) piece fresh ginger, peeled and minced", name: fresh ginger, amount: 1, unit: count, category: produce }
+      - { raw: "1 large carrot, peeled and chopped", name: carrots, amount: 1, unit: count, category: produce }
+      - { raw: "1 large russet potato, peeled and chopped", name: russet potatoes, amount: 1, unit: count, category: produce }
+      - { raw: "1 (3.2-ounce) package Japanese curry roux bricks (S&B Golden Curry, medium-hot)", name: japanese curry roux, amount: 3.2, unit: oz, category: pantry }
+      - { raw: "3/4 cup frozen peas", name: frozen peas, amount: 0.75, unit: cup, category: frozen }
+      - { raw: "Cooked rice, for serving", name: rice, category: pantry, assumed_staple: true }
+
+  - id: roasted-sausages-chickpeas-spinach
+    title: Roasted Sausages With Chickpeas and Spinach
+    source_url: https://cooking.nytimes.com/recipes/777656134-roasted-sausages-with-chickpeas-and-spinach
+    author: Melissa Clark
+    servings: 4
+    total_minutes: 20
+    vessel: sheet_pan
+    proteins: [pork]
+    cuisine: mediterranean
+    seasons: [fall, winter, spring]
+    reheat_quality: good
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    tags: [complete_meal]
+    baby_notes: Mashed chickpeas and wilted spinach.
+    ingredients:
+      - { raw: "2 (15-ounce) cans chickpeas, drained", name: canned chickpeas, amount: 2, unit: can, category: pantry }
+      - { raw: "2 tablespoons extra-virgin olive oil", name: olive oil, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "2 garlic cloves, finely grated", name: garlic, amount: 2, unit: clove, category: produce }
+      - { raw: "1 teaspoon cumin seeds or pinch crushed red pepper", name: cumin seeds, amount: 1, unit: tsp, category: pantry, assumed_staple: true }
+      - { raw: "1 pound Italian sausage links, sweet or spicy", name: italian sausage, amount: 1, unit: lb, category: meat }
+      - { raw: "1 tablespoon cider vinegar", name: cider vinegar, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "4 to 5 ounces baby spinach", name: baby spinach, amount: 5, unit: oz, category: produce }
+
+  - id: spicy-cashew-chicken-salad
+    title: Spicy and Creamy Cashew Chicken Salad
+    source_url: https://cooking.nytimes.com/recipes/781710532-spicy-and-creamy-cashew-chicken-salad
+    author: Andy Baraghani
+    servings: 4
+    total_minutes: 20
+    vessel: no_cook
+    proteins: [chicken]
+    cuisine: asian_other
+    seasons: [summer, fall]
+    reheat_quality: good
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    tags: []
+    # A main, not a lunch dish - it just needs a carb alongside. Bread comes
+    # from the bakery and is never ordered; pita is already a recurring buy.
+    serve_with: [crusty bread, whole wheat pita]
+    ingredients:
+      - { raw: "3 tablespoons cashew or peanut butter", name: cashew butter, amount: 3, unit: tbsp, category: pantry }
+      - { raw: "1/4 cup fresh lemon juice", name: lemons, amount: 2, unit: count, category: produce }
+      - { raw: "3 tablespoons extra-virgin olive oil", name: olive oil, amount: 3, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "2 tablespoons soy sauce or tamari", name: soy sauce, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "2 teaspoons honey", name: honey, amount: 2, unit: tsp, category: pantry, assumed_staple: true }
+      - { raw: "1 to 2 medium-hot green chiles", name: serrano chiles, amount: 2, unit: count, category: produce }
+      - { raw: "1 garlic clove, finely grated", name: garlic, amount: 1, unit: clove, category: produce }
+      - { raw: "1/2 medium head green or red cabbage (8 cups)", name: coleslaw mix, amount: 1, unit: bag, category: produce }
+      - { raw: "3 cups/about 12 ounces shredded cooked chicken", name: rotisserie chicken, amount: 1, unit: count, category: prepared }
+      - { raw: "2 small cucumbers, halved and thinly sliced", name: persian cucumbers, amount: 2, unit: count, category: produce }
+      - { raw: "1 cup mixed tender herbs", name: fresh herbs, amount: 1, unit: bunch, category: produce }
+      - { raw: "1/2 cup roasted salted cashews", name: roasted salted cashews, amount: 1, unit: bag, category: pantry }
+    modifications:
+      - note: >-
+          Scales up easily: one rotisserie chicken stretches to about nine
+          servings with extra slaw.
+        recorded_at: 2026-08-30
+        source: manual
+        override_servings: 9
+
+  - id: sheet-pan-chicken-potatoes-arugula
+    title: Sheet-Pan Chicken With Potatoes, Arugula and Garlic Yogurt
+    source_url: https://cooking.nytimes.com/recipes/1017359-sheet-pan-chicken-with-potatoes-arugula-and-garlic-yogurt
+    author: Melissa Clark
+    servings: 4
+    total_minutes: 60
+    vessel: sheet_pan
+    proteins: [chicken]
+    cuisine: mediterranean
+    seasons: [fall, winter, spring]
+    reheat_quality: good
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    tags: [complete_meal]
+    ingredients:
+      - { raw: "1 1/2 pounds chicken thighs and drumsticks", name: chicken thighs, amount: 1.5, unit: lb, category: meat }
+      - { raw: "1 1/4 pounds small Yukon Gold potatoes", name: yukon gold potatoes, amount: 1.25, unit: lb, category: produce }
+      - { raw: "2 tablespoons harissa", name: harissa, amount: 2, unit: tbsp, category: pantry }
+      - { raw: "1/2 teaspoon ground cumin", name: ground cumin, amount: 0.5, unit: tsp, category: pantry, assumed_staple: true }
+      - { raw: "4 1/2 tablespoons extra-virgin olive oil", name: olive oil, amount: 4.5, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "2 leeks, halved and thinly sliced", name: leeks, amount: 2, unit: count, category: produce }
+      - { raw: "1/3 cup plain yogurt (do not use Greek)", name: almond yogurt, amount: 0.33, unit: cup, category: dairy_alternative, substitutes_for: plain yogurt }
+      - { raw: "1 small garlic clove", name: garlic, amount: 1, unit: clove, category: produce }
+      - { raw: "2 ounces baby arugula", name: baby arugula, amount: 2, unit: oz, category: produce }
+      - { raw: "Chopped fresh dill", name: fresh dill, amount: 1, unit: bunch, category: produce }
+      - { raw: "1/2 lemon, zested", name: lemons, amount: 1, unit: count, category: produce }
+    modifications:
+      - note: >-
+          Give the potatoes a head start in the oven so they crisp.
+        recorded_at: 2026-08-08
+        source: manual
+      - note: >-
+          Plant-based yogurt works in the dressing.
+        recorded_at: 2026-08-08
+        source: manual
+
+  - id: chile-garlic-steak-zucchini
+    title: Chile-Garlic Steak and Zucchini
+    source_url: https://cooking.nytimes.com/recipes/1027271-chile-garlic-steak-and-zucchini
+    author: Christian Reynoso
+    servings: 4
+    total_minutes: 25
+    vessel: skillet
+    proteins: [beef]
+    cuisine: american
+    seasons: [summer]
+    reheat_quality: acceptable
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "2 garlic cloves, minced", name: garlic, amount: 2, unit: clove, category: produce }
+      - { raw: "1 teaspoon crushed red pepper", name: crushed red pepper, amount: 1, unit: tsp, category: pantry, assumed_staple: true }
+      - { raw: "2 teaspoons red wine vinegar", name: red wine vinegar, amount: 2, unit: tsp, category: pantry, assumed_staple: true }
+      - { raw: "1 1/4 pounds hanger or skirt steak", name: skirt steak, amount: 1.25, unit: lb, category: meat }
+      - { raw: "5 tablespoons extra-virgin olive oil", name: olive oil, amount: 5, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "4 medium zucchini (about 1 1/4 pounds)", name: zucchini, amount: 4, unit: count, category: produce }
+      - { raw: "1 big handful mint leaves", name: fresh mint, amount: 1, unit: bunch, category: produce }
+    modifications:
+      - note: Consider roasting zucchini in parallel, rather than cooking after the steak.
+        recorded_at: 2026-08-31
+        source: manual
+        extra_instructions:
+          - Roast the zucchini in parallel with the steak rather than sequentially.
+
+  - id: pork-tenderloin-corn-peaches
+    title: Pork Tenderloin with Corn, Peaches and Lime
+    source_url: https://cooking.nytimes.com/recipes/784308263-pork-tenderloin-with-corn-peaches-and-lime
+    servings: 3
+    total_minutes: 40
+    vessel: skillet
+    proteins: [pork]
+    cuisine: thai
+    seasons: [summer]
+    reheat_quality: acceptable
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "1/4 cup lime juice (from 2 limes)", name: limes, amount: 2, unit: count, category: produce }
+      - { raw: "2 tablespoons brown sugar", name: dark brown sugar, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "2 tablespoons fish sauce", name: fish sauce, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "2 to 3 bird's eye or serrano chiles", name: serrano chiles, amount: 3, unit: count, category: produce }
+      - { raw: "1 pork tenderloin (about 1 pound)", name: pork tenderloin, amount: 1, unit: lb, category: meat }
+      - { raw: "2 cups corn kernels (from 2 ears)", name: corn, amount: 2, unit: count, category: produce }
+      - { raw: "2 firm peaches", name: peaches, amount: 2, unit: count, category: produce }
+      - { raw: "2 Persian cucumbers", name: persian cucumbers, amount: 2, unit: count, category: produce }
+      - { raw: "1/2 red onion", name: red onion, amount: 1, unit: count, category: produce }
+    modifications:
+      - note: >-
+          Keep some of the sauce back for dressing the salad.
+        recorded_at: 2026-07-21
+        source: manual
+
+  - id: fresh-corn-black-bean-salad
+    title: Fresh Corn and Black Bean Salad With Corn Chips
+    source_url: https://cooking.nytimes.com/recipes/1027095-fresh-corn-and-black-bean-salad-with-corn-chips
+    servings: 5
+    total_minutes: 20
+    vessel: no_cook
+    proteins: [legume]
+    cuisine: mexican
+    seasons: [summer]
+    reheat_quality: acceptable
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "4 cups fresh corn kernels (from 4 large cobs)", name: corn, amount: 4, unit: count, category: produce }
+      - { raw: "2 (15-ounce) cans black beans, rinsed", name: canned black beans, amount: 2, unit: can, category: pantry }
+      - { raw: "A big handful of cilantro leaves", name: cilantro, amount: 1, unit: bunch, category: produce }
+      - { raw: "4 cups/4 ounces corn tortilla chips", name: corn tortilla chips, amount: 1, unit: bag, category: pantry }
+      - { raw: "1 to 2 ripe avocados", name: avocados, amount: 2, unit: count, category: produce }
+    modifications:
+      - note: >-
+          Add shredded rotisserie chicken to make it a full meal, and cook the
+          corn.
+        recorded_at: 2026-09-16
+        source: manual
+        add_ingredients:
+          - { raw: "shredded rotisserie chicken", name: rotisserie chicken, amount: 1, unit: count, category: prepared }
+        extra_instructions:
+          - Cook the corn rather than using it raw.
+      - note: Serve chips on the side so leftovers stay crisp.
+        recorded_at: 2026-07-21
+        source: manual
+
+  # --- Salmon block -------------------------------------------------------
+  # Five of the sample recipes are salmon. Salmon reheats poorly, which
+  # fights the double-batch model, so all five are marked `poor` and the context
+  # node will filter them out of any week with leftover nights. If they are in
+  # fact cooked as single-night meals, set leftover_nights_per_cook to 0 for
+  # those sessions rather than changing these flags.
+
+  - id: salmon-tomatoes-foil
+    title: Salmon and Tomatoes in Foil
+    source_url: https://cooking.nytimes.com/recipes/1016252-salmon-and-tomatoes-in-foil
+    author: Mark Bittman
+    servings: 4
+    total_minutes: 30
+    vessel: sheet_pan
+    proteins: [fish]
+    cuisine: american
+    seasons: [summer]
+    reheat_quality: poor
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "4 tablespoons extra virgin olive oil", name: olive oil, amount: 4, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "1 1/2 to 2 pounds salmon fillet", name: salmon fillet, amount: 2, unit: lb, category: seafood }
+      - { raw: "12 cherry tomatoes, sliced in half", name: cherry tomatoes, amount: 1, unit: package, category: produce }
+      - { raw: "16 basil leaves", name: fresh basil, amount: 1, unit: bunch, category: produce }
+    modifications:
+      - note: Works in a toaster oven too.
+        recorded_at: 2026-09-03
+        source: manual
+
+  - id: salmon-braised-zucchini-chickpeas
+    title: Salmon With Olive Oil-Braised Zucchini and Chickpeas
+    source_url: https://cooking.nytimes.com/recipes/765919246-salmon-with-olive-oil-braised-zucchini-and-chickpeas
+    author: Sheela Prakash
+    servings: 4
+    total_minutes: 30
+    vessel: skillet
+    proteins: [fish]
+    cuisine: mediterranean
+    seasons: [summer]
+    reheat_quality: poor
+    user_vetted: true
+    ingredients:
+      - { raw: "4 (6-ounce) skinless salmon fillets", name: salmon fillet, amount: 1.5, unit: lb, category: seafood }
+      - { raw: "1/4 cup extra-virgin olive oil", name: olive oil, amount: 0.25, unit: cup, category: pantry, assumed_staple: true }
+      - { raw: "1 1/2 pounds zucchini", name: zucchini, amount: 3, unit: count, category: produce }
+      - { raw: "5 garlic cloves, minced", name: garlic, amount: 5, unit: clove, category: produce }
+      - { raw: "1 (15-ounce) can chickpeas", name: canned chickpeas, amount: 1, unit: can, category: pantry }
+      - { raw: "1 medium lemon, zested and juiced", name: lemons, amount: 1, unit: count, category: produce }
+
+  - id: oven-seared-salmon-corn-tomatoes
+    title: Oven-Seared Salmon With Corn and Tomatoes
+    source_url: https://cooking.nytimes.com/recipes/1025361-oven-seared-salmon-with-corn-and-tomatoes
+    servings: 4
+    total_minutes: 25
+    vessel: sheet_pan
+    proteins: [fish]
+    cuisine: american
+    seasons: [summer]
+    reheat_quality: poor
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "4 cups fresh corn kernels (from about 4 ears)", name: corn, amount: 4, unit: count, category: produce }
+      - { raw: "4 (6- to 8-ounce) skin-on salmon fillets", name: salmon fillet, amount: 2, unit: lb, category: seafood }
+      - { raw: "1 1/2 tablespoons mayonnaise", name: mayonnaise, amount: 1.5, unit: tbsp, category: pantry }
+      - { raw: "1 pint cherry tomatoes, halved", name: cherry tomatoes, amount: 1, unit: package, category: produce }
+      - { raw: "1 lime", name: limes, amount: 1, unit: count, category: produce }
+      - { raw: "3 scallions, thinly sliced", name: scallions, amount: 1, unit: bunch, category: produce }
+
+  - id: pesto-roasted-salmon-white-beans
+    title: Pesto-Roasted Salmon With Tomatoes and White Beans
+    source_url: https://cooking.nytimes.com/recipes/766162812-pesto-roasted-salmon-with-tomatoes-and-white-beans
+    servings: 4
+    total_minutes: 30
+    vessel: sheet_pan
+    proteins: [fish]
+    cuisine: italian
+    seasons: [summer, fall]
+    reheat_quality: poor
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "2 (15- to 16-ounce) cans white beans", name: canned white beans, amount: 2, unit: can, category: pantry }
+      - { raw: "1 pint cherry or grape tomatoes, halved", name: cherry tomatoes, amount: 1, unit: package, category: produce }
+      - { raw: "6 small garlic cloves, crushed", name: garlic, amount: 6, unit: clove, category: produce }
+      - { raw: "4 (6-ounce) salmon fillets", name: salmon fillet, amount: 1.5, unit: lb, category: seafood }
+      # Most jarred pesto contains parmesan - buy dairy-free or make it.
+      - { raw: "4 tablespoons store-bought or homemade basil pesto", name: dairy-free basil pesto, amount: 4, unit: tbsp, category: pantry, substitutes_for: basil pesto }
+
+  - id: roasted-salmon-peas-radishes
+    title: Roasted Salmon With Peas and Radishes
+    source_url: https://cooking.nytimes.com/recipes/1020992-roasted-salmon-with-peas-and-radishes
+    servings: 4
+    total_minutes: 15
+    vessel: sheet_pan
+    proteins: [fish]
+    cuisine: american
+    seasons: [spring, fall]
+    reheat_quality: poor
+    user_vetted: true
+    user_rating: 5
+    times_cooked: 1
+    ingredients:
+      - { raw: "4 (6-ounce) skin-on salmon or trout fillets", name: salmon fillet, amount: 1.5, unit: lb, category: seafood }
+      - { raw: "1/4 cup extra-virgin olive oil", name: olive oil, amount: 0.25, unit: cup, category: pantry, assumed_staple: true }
+      # Butter carries the pan sauce here, so plant butter rather than olive oil.
+      - { raw: "3 tablespoons unsalted butter", name: Earth Balance vegan buttery sticks, amount: 3, unit: tbsp, category: dairy_alternative, substitutes_for: unsalted butter }
+      - { raw: "2 bunches radishes with greens", name: radishes, amount: 2, unit: bunch, category: produce }
+      - { raw: "1 1/2 cups fresh or frozen peas", name: frozen peas, amount: 1.5, unit: cup, category: frozen }
+      - { raw: "2 tablespoons drained capers", name: capers, amount: 2, unit: tbsp, category: pantry }
+      - { raw: "1 tablespoon white miso", name: white miso, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
+      - { raw: "1 teaspoon Dijon mustard", name: dijon mustard, amount: 1, unit: tsp, category: pantry, assumed_staple: true }
+      - { raw: "1/4 cup chopped dill or parsley", name: fresh dill, amount: 1, unit: bunch, category: produce }
+    modifications:
+      - note: Use the radish greens as well.
+        recorded_at: 2026-07-21
+        source: manual

@@ -1,0 +1,57 @@
+"""Runtime configuration, loaded from environment / .env.
+
+Secrets never appear in the seed files or in Notion - only here.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env", env_prefix="MEAL_AGENT_", extra="ignore"
+    )
+
+    # -- Telegram --------------------------------------------------------
+    telegram_bot_token: str = ""
+    #: Only these chat ids may drive the bot. Empty means "refuse everyone",
+    #: which is the safe default for a bot that can spend money.
+    telegram_allowed_chat_ids: list[int] = Field(default_factory=list)
+
+    # -- Notion ----------------------------------------------------------
+    notion_token: str = ""
+    notion_recipes_db: str = ""
+    notion_pantry_db: str = ""
+    notion_plans_db: str = ""
+    notion_grocery_db: str = ""
+
+    # -- Google Calendar -------------------------------------------------
+    google_credentials_path: Path = Path("credentials.json")
+    google_token_path: Path = Path("token.json")
+    google_calendar_ids: list[str] = Field(default_factory=lambda: ["primary"])
+
+    # -- LLM -------------------------------------------------------------
+    anthropic_api_key: str = ""
+    planning_model: str = "claude-opus-5"
+    #: Vision and bulk parsing run on the cheaper model.
+    parsing_model: str = "claude-haiku-4-5-20251001"
+
+    # -- Persistence -----------------------------------------------------
+    #: The approval interrupt can last hours, so the checkpointer must outlive
+    #: the process. SQLite is the smallest thing that satisfies that.
+    checkpoint_db: Path = Path("checkpoints.sqlite")
+
+    @property
+    def has_notion(self) -> bool:
+        return bool(self.notion_token and self.notion_recipes_db)
+
+    @property
+    def has_telegram(self) -> bool:
+        return bool(self.telegram_bot_token and self.telegram_allowed_chat_ids)
+
+
+settings = Settings()

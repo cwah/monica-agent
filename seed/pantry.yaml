@@ -1,0 +1,88 @@
+# Sample pantry: recurring purchases and stock believed on hand.
+#
+# Invented data. A real household's cadences come from its order history;
+# product strings are what the ordering step searches for at the store.
+
+staples:
+  - name: Greek yogurt
+    product: Plain nonfat Greek yogurt, 32 oz
+    category: dairy
+    cadence_days: 7
+    last_purchased: 2026-09-20
+
+  - name: Almond yogurt
+    product: Unsweetened almond yogurt, 24 oz
+    category: dairy_alternative
+    cadence_days: 7
+    last_purchased: 2026-09-20
+
+  - name: Granola
+    product: Original granola, 18 oz
+    category: pantry
+    cadence_days: 7
+    last_purchased: 2026-09-16
+
+  - name: Eggs
+    product: Large brown eggs, 18 ct
+    category: dairy
+    cadence_days: 9
+    last_purchased: 2026-09-16
+
+  - name: Avocados
+    product: Organic Hass avocados, 4 ct bag
+    category: produce
+    cadence_days: 10
+    last_purchased: 2026-09-16
+
+  - name: Blueberry waffles
+    product: Gluten-free blueberry waffles, 8 oz
+    category: frozen
+    cadence_days: 14
+    last_purchased: 2026-09-20
+
+  - name: Frozen lunch bowls
+    product: Frozen grain bowls, assorted
+    category: frozen
+    cadence_days: 7
+    last_purchased: 2026-09-20
+    quantity_per_purchase: { amount: 4, unit: count }
+
+  - name: Single-serve yogurts
+    product: Single-serve yogurt cups, 5.3 oz
+    category: dairy_alternative
+    cadence_days: 7
+    last_purchased: 2026-09-20
+    quantity_per_purchase: { amount: 4, unit: count }
+
+  - name: Bagels
+    product: Bagels
+    category: bakery
+    cadence_days: 21
+
+# Believed on hand. `is_staple: true` means never add to a list unless flagged empty.
+items:
+  - { name: soy sauce, category: pantry, is_staple: true }
+  - { name: toasted sesame oil, category: pantry, is_staple: true }
+  - { name: sesame seeds, category: pantry, is_staple: true }
+  - { name: dark brown sugar, category: pantry, is_staple: true }
+  - { name: maple syrup, category: pantry, is_staple: true }
+  - { name: white miso, category: pantry, is_staple: true }
+  - { name: cider vinegar, category: pantry, is_staple: true }
+  - { name: red wine vinegar, category: pantry, is_staple: true }
+  - { name: crushed red pepper, category: pantry, is_staple: true }
+  - { name: cumin seeds, category: pantry, is_staple: true }
+  - { name: olive oil, category: pantry, is_staple: true }
+  - { name: neutral oil, category: pantry, is_staple: true }
+  - { name: fish sauce, category: pantry, is_staple: true }
+  - { name: honey, category: pantry, is_staple: true }
+  - { name: salt, category: pantry, is_staple: true }
+  - { name: black pepper, category: pantry, is_staple: true }
+  - { name: rice, category: pantry, is_staple: true }
+  - { name: vegan butter sticks, category: dairy_alternative, is_staple: true }
+
+  # Stock with quantities - these get subtracted from the grocery list.
+  - name: chicken thighs
+    category: meat
+    location: freezer
+    quantity: { amount: 2.0, unit: lb }
+    # An estimate, not a measurement: verify before the next order.
