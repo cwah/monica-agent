@@ -1,0 +1,101 @@
+# Pantry staples and recurring-purchase cadences.
+#
+# The `cadence_days` values are empirical - derived from ~6 months of Whole Foods
+# order history, not guessed. Exact product strings are kept because they are what
+# the ordering step searches for.
+
+staples:
+  - name: Greek yogurt
+    product: Chobani Non-Fat Plain Greek Yogurt, 32 oz
+    category: dairy
+    cadence_days: 7
+    last_purchased: 2026-09-20
+    notes: Adult 1 weekday breakfast. Observed Sep 20, Sep 16, Aug 24, Aug 16, Aug 6, Aug 2.
+
+  - name: Almond yogurt
+    product: 365 by Whole Foods Market Unsweetened Original Almond Yogurt, 24 oz
+    category: dairy_alternative
+    cadence_days: 7
+    last_purchased: 2026-09-20
+    notes: >-
+      Adult 2 weekday breakfast. Also the standing substitute for plain non-Greek
+      yogurt in recipes.
+
+  - name: Granola
+    product: Purely Elizabeth Organic Original Ancient Grain Granola, 18 oz
+    category: pantry
+    cadence_days: 7
+    last_purchased: 2026-09-16
+    notes: Protein flavors rotate - Blueberry Lemon, Cinnamon Toast, Almond Butter & Berries.
+
+  - name: Eggs
+    product: 365 by Whole Foods Market Large Brown Grade A Eggs, 18 CT
+    category: dairy
+    cadence_days: 9
+    last_purchased: 2026-09-16
+    notes: Weekend breakfast. Cage free, 18-count.
+
+  - name: Avocados
+    product: PRODUCE Organic Hass Avocado Bag, 4 CT
+    category: produce
+    cadence_days: 10
+    last_purchased: 2026-09-16
+
+  - name: Blueberry waffles
+    product: Banza Gluten-Free Blueberry Waffles, 8 oz
+    category: frozen
+    cadence_days: 14
+    last_purchased: 2026-09-20
+
+  - name: Frozen lunch bowls
+    product: Blue Zones Kitchen bowls (Korean Mixed Rice / Ginger Sesame / Burrito / Mushroom Adobo)
+    category: frozen
+    cadence_days: 7
+    last_purchased: 2026-09-20
+    quantity_per_purchase: { amount: 4, unit: count }
+    notes: Observed weekday lunch default. Bought four at a time.
+
+  - name: Single-serve yogurts
+    product: Tezza Greek Soymilk Yogurt 5.3 oz / FAGE Total 5% 5.3 oz
+    category: dairy_alternative
+    cadence_days: 7
+    last_purchased: 2026-09-20
+    quantity_per_purchase: { amount: 4, unit: count }
+
+  - name: Bagels
+    product: Bagels
+    category: bakery
+    cadence_days: 21
+    notes: >-
+      The one bakery exception - bread itself is never ordered. Rotate in every
+      few weeks.
+
+# Believed on hand. `is_staple: true` means never add to a list unless flagged empty.
+items:
+  - { name: soy sauce, category: pantry, is_staple: true }
+  - { name: toasted sesame oil, category: pantry, is_staple: true }
+  - { name: sesame seeds, category: pantry, is_staple: true }
+  - { name: dark brown sugar, category: pantry, is_staple: true }
+  - { name: maple syrup, category: pantry, is_staple: true }
+  - { name: white miso, category: pantry, is_staple: true }
+  - { name: cider vinegar, category: pantry, is_staple: true }
+  - { name: red wine vinegar, category: pantry, is_staple: true }
+  - { name: crushed red pepper, category: pantry, is_staple: true }
+  - { name: cumin seeds, category: pantry, is_staple: true }
+  - { name: olive oil, category: pantry, is_staple: true }
+  - { name: neutral oil, category: pantry, is_staple: true }
+  - { name: fish sauce, category: pantry, is_staple: true }
+  - { name: honey, category: pantry, is_staple: true }
+  - { name: salt, category: pantry, is_staple: true }
+  - { name: black pepper, category: pantry, is_staple: true }
+  - { name: rice, category: pantry, is_staple: true }
+  - { name: Earth Balance vegan buttery sticks, category: dairy_alternative, is_staple: true }
+
+  # Real stock with quantities - these get subtracted from the grocery list.
+  - name: chicken thighs
+    category: meat
+    location: freezer
+    quantity: { amount: 2.0, unit: lb }
+    notes: >-
+      Remainder of the 4.81 lb boneless/skinless bought 2026-09-20. Verify before
+      the next order; this figure is an estimate, not a measurement.

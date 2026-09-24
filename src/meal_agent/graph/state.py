@@ -1,0 +1,97 @@
+"""The state object threaded through the execution graph.
+
+One `PlanningState` per weekly planning run. Nodes receive it and return a
+*partial* dict of updates, which LangGraph merges - so each node's contribution
+is visible in isolation when you trace a run.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Annotated, Any, Literal, TypedDict
+
+from pydantic import BaseModel, Field
+
+from ..models import (
+    BusySlot,
+    DayLoad,
+    GroceryList,
+    HouseholdProfile,
+    MealPlan,
+    PantrySnapshot,
+    Recipe,
+    RuleViolation,
+)
+
+
+def _append(existing: list[Any] | None, new: list[Any] | None) -> list[Any]:
+    """Reducer for fields that accumulate across nodes rather than overwrite."""
+    return [*(existing or []), *(new or [])]
+
+
+class ApprovalDecision(BaseModel):
+    """What the human said at the Telegram gate."""
+
+    approved: bool
+    decided_at: date | None = None
+    decided_by: str | None = None
+    feedback: str = ""
+    #: Recipe ids the human rejected; the planner must avoid them on replan.
+    rejected_recipe_ids: list[str] = Field(default_factory=list)
+
+
+class TraceEvent(BaseModel):
+    """A human-readable record of what a node did and why."""
+
+    node: str
+    summary: str
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class PlanningState(TypedDict, total=False):
+    """Weekly planning run state.
+
+    `total=False` because nodes populate it progressively; only `week_start` and
+    `household` are guaranteed present at entry.
+    """
+
+    # -- inputs ----------------------------------------------------------
+    week_start: date
+    household: HouseholdProfile
+
+    # -- context retriever -----------------------------------------------
+    pantry: PantrySnapshot
+    busy_slots: list[BusySlot]
+    day_loads: list[DayLoad]
+    candidate_recipes: list[Recipe]
+
+    # -- planner ---------------------------------------------------------
+    plan: MealPlan
+    revision: int
+    excluded_recipe_ids: list[str]
+
+    # -- guardrail -------------------------------------------------------
+    violations: list[RuleViolation]
+
+    # -- grocery ---------------------------------------------------------
+    grocery_list: GroceryList
+
+    # -- approval --------------------------------------------------------
+    approval: ApprovalDecision
+    status: Literal["running", "awaiting_approval", "approved", "rejected", "failed"]
+
+    # -- observability ---------------------------------------------------
+    trace: Annotated[list[TraceEvent], _append]
+    errors: Annotated[list[str], _append]
+
+
+def initial_state(week_start: date, household: HouseholdProfile) -> PlanningState:
+    return PlanningState(
+        week_start=week_start,
+        household=household,
+        revision=0,
+        excluded_recipe_ids=[],
+        status="running",
+        trace=[],
+        errors=[],
+    )

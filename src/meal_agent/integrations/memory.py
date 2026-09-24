@@ -1,0 +1,102 @@
+"""In-memory adapters satisfying every Protocol in `protocols.py`.
+
+Used by the demo and the test suite. They are the reference implementation of
+what each port is supposed to do, and are worth reading before writing the
+Notion or Telegram adapter.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from ..models import (
+    BusySlot,
+    GroceryList,
+    HouseholdProfile,
+    MealPlan,
+    PantrySnapshot,
+    Recipe,
+)
+from ..seed import loader
+
+
+class InMemoryRecipeRepository:
+    def __init__(self, recipes: list[Recipe] | None = None) -> None:
+        self._recipes = {r.id: r for r in (recipes if recipes is not None else loader.load_recipes())}
+
+    def list_recipes(self, *, only_active: bool = True) -> list[Recipe]:
+        return list(self._recipes.values())
+
+    def get_recipe(self, recipe_id: str) -> Recipe | None:
+        return self._recipes.get(recipe_id)
+
+    def upsert_recipe(self, recipe: Recipe) -> Recipe:
+        existing = self._recipes.get(recipe.id)
+        if existing is not None:
+            # Preserve household modifications on re-ingest, exactly as the
+            # Notion adapter must.
+            recipe = recipe.model_copy(update={"modifications": existing.modifications})
+        self._recipes[recipe.id] = recipe
+        return recipe
+
+
+class InMemoryPantryRepository:
+    def __init__(self, snapshot: PantrySnapshot | None = None) -> None:
+        self._snapshot = snapshot
+
+    def snapshot(self, on: date) -> PantrySnapshot:
+        return self._snapshot or loader.load_pantry(on)
+
+    def mark_purchased(self, staple_name: str, on: date) -> None:
+        snap = self.snapshot(on)
+        for staple in snap.staples:
+            if staple.name == staple_name:
+                staple.last_purchased = on
+        self._snapshot = snap
+
+
+class InMemoryHouseholdRepository:
+    def __init__(self, profile: HouseholdProfile | None = None) -> None:
+        self._profile = profile
+
+    def load_profile(self) -> HouseholdProfile:
+        return self._profile or loader.load_household()
+
+
+class InMemoryPlanRepository:
+    def __init__(self) -> None:
+        self.plans: list[MealPlan] = []
+        self.lists: list[GroceryList] = []
+
+    def save_plan(self, plan: MealPlan) -> MealPlan:
+        self.plans.append(plan)
+        return plan
+
+    def save_grocery_list(self, grocery: GroceryList) -> GroceryList:
+        self.lists.append(grocery)
+        return grocery
+
+
+class StaticCalendar:
+    """Calendar stub. Pass busy slots to exercise the busy-day scoring."""
+
+    def __init__(self, slots: list[BusySlot] | None = None) -> None:
+        self._slots = slots or []
+
+    def busy_slots(self, start: date, end: date) -> list[BusySlot]:
+        return [s for s in self._slots if start <= s.start <= end]
+
+
+class RecordingApprover:
+    """Approval port that records instead of messaging."""
+
+    def __init__(self) -> None:
+        self.requests: list[tuple[MealPlan, GroceryList]] = []
+        self.notifications: list[str] = []
+
+    def request_approval(self, plan: MealPlan, grocery: GroceryList) -> str:
+        self.requests.append((plan, grocery))
+        return f"approval-{plan.week_start.isoformat()}"
+
+    def notify(self, text: str) -> None:
+        self.notifications.append(text)

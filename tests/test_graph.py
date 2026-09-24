@@ -1,0 +1,201 @@
+"""End-to-end graph behavior, over in-memory adapters."""
+
+from datetime import date, timedelta
+
+import pytest
+
+from meal_agent.graph.orchestrator import Orchestrator
+from meal_agent.graph.state import ApprovalDecision
+from meal_agent.integrations.memory import (
+    InMemoryHouseholdRepository,
+    InMemoryPantryRepository,
+    InMemoryPlanRepository,
+    InMemoryRecipeRepository,
+    RecordingApprover,
+    StaticCalendar,
+)
+from meal_agent.graph.nodes.grocery import PERISHABLE_CATEGORIES
+from meal_agent.models import BusySlot, MealKind, PlanStatus, Severity
+
+WEEK = date(2026, 9, 27)
+
+
+def make_orchestrator(slots=None, recipes=None):
+    return Orchestrator(
+        households=InMemoryHouseholdRepository(),
+        recipes=InMemoryRecipeRepository(recipes),
+        pantry=InMemoryPantryRepository(),
+        calendar=StaticCalendar(slots or []),
+        approver=RecordingApprover(),
+        plans=InMemoryPlanRepository(),
+    )
+
+
+@pytest.fixture
+def state():
+    return make_orchestrator().plan_week(WEEK)
+
+
+def test_plans_the_configured_number_of_cooks(state):
+    assert len(state["plan"].cook_sessions) == 3
+
+
+def test_every_cook_covers_a_leftover_night(state):
+    for session in state["plan"].cook_sessions:
+        assert len(session.covers) == 2
+        assert session.day in session.covers
+
+
+def test_week_is_fully_laid_out(state):
+    plan = state["plan"]
+    assert len(plan.meals) == 7
+    kinds = [m.kind for m in plan.meals]
+    assert kinds.count(MealKind.COOK) == 3
+    assert kinds.count(MealKind.LEFTOVER) == 3
+    assert kinds.count(MealKind.FLEX) == 1
+
+
+def test_out_of_season_recipes_are_excluded(state):
+    titles = {r.title for r in state["candidate_recipes"]}
+    assert "Pork Tenderloin with Corn, Peaches and Lime" not in titles
+
+
+def test_poorly_reheating_recipes_never_anchor_a_leftover_night(state):
+    """Salmon reheats poorly and every cook here covers two nights."""
+    chosen = {r.id for r in state["candidate_recipes"]}
+    assert not any("salmon" in rid for rid in chosen)
+
+
+def test_side_dishes_are_not_scheduled_as_mains(state):
+    planned = set(state["plan"].recipe_ids)
+    assert "ginger-scallion-broccoli-salad" not in planned
+
+
+def test_no_blocking_violations_reach_approval(state):
+    assert state["plan"].is_clean
+    assert state["plan"].status is PlanStatus.AWAITING_APPROVAL
+
+
+def test_repeated_protein_is_flagged_but_not_blocking(state):
+    repeats = [v for v in state["plan"].violations if v.rule_id == "protein_variety"]
+    for violation in repeats:
+        assert violation.severity is Severity.SOFT
+
+
+def test_busy_days_get_the_quicker_cook():
+    """A punishing Sunday should push the long cook off Sunday."""
+    busy_sunday = [BusySlot(start=WEEK, title="all day", minutes=480, all_day=True)]
+    state = make_orchestrator(busy_sunday).plan_week(WEEK)
+    sunday = [s for s in state["plan"].cook_sessions if s.day == WEEK]
+    if sunday:  # if it still cooks Sunday, it must be a short recipe
+        assert (sunday[0].est_active_minutes or 99) <= 25
+
+
+def test_grocery_splits_across_two_order_windows(state):
+    grocery = state["grocery_list"]
+    assert len(grocery.orders) == 2
+    assert grocery.orders[0].place_on.weekday() == 6  # Sunday
+    assert grocery.orders[1].place_on.weekday() == 2  # Wednesday
+
+
+def test_perishables_ride_in_the_order_nearest_their_cook(state):
+    """Produce needed ONLY by a late cook must not be bought in the first order.
+
+    Ingredients shared with an earlier cook legitimately go early - you need the
+    garlic on Sunday regardless of Friday. See the known limitation in README
+    about splitting a shared ingredient's quantity across both orders.
+    """
+    plan = state["plan"]
+    grocery = state["grocery_list"]
+    lookup = {r.id: r.title for r in state["candidate_recipes"]}
+
+    second_order = grocery.orders[1]
+    late_titles = {
+        lookup[s.recipe_id] for s in plan.cook_sessions if s.day >= second_order.place_on
+    }
+    early_titles = {
+        lookup[s.recipe_id] for s in plan.cook_sessions if s.day < second_order.place_on
+    }
+    if not late_titles:
+        pytest.skip("no cook falls after the second order")
+
+    offenders = [
+        line
+        for line in grocery.orders[0].lines
+        if line.category in PERISHABLE_CATEGORIES
+        and set(line.needed_for) & late_titles
+        and not set(line.needed_for) & early_titles
+    ]
+    assert not offenders, f"bought too early: {[l.name for l in offenders]}"
+
+
+def test_shared_produce_is_bought_for_the_earliest_cook_that_needs_it(state):
+    """The flip side: don't defer an ingredient an early cook needs."""
+    plan = state["plan"]
+    grocery = state["grocery_list"]
+    lookup = {r.id: r.title for r in state["candidate_recipes"]}
+    first_order, second_order = grocery.orders[0], grocery.orders[1]
+
+    early_titles = {
+        lookup[s.recipe_id] for s in plan.cook_sessions if s.day < second_order.place_on
+    }
+    deferred = [
+        line for line in second_order.lines if set(line.needed_for) & early_titles
+    ]
+    assert not deferred, f"needed before it is bought: {[l.name for l in deferred]}"
+
+
+def test_assumed_staples_are_excluded_not_purchased(state):
+    names = {line.name for line in state["grocery_list"].all_lines}
+    assert "soy sauce" not in names
+    assert any("soy sauce" in reason for reason in state["grocery_list"].excluded)
+
+
+def test_recurring_staples_are_added_from_cadence(state):
+    staple_lines = [l for l in state["grocery_list"].all_lines if l.from_staple_rule]
+    assert {"Greek yogurt", "Almond yogurt"}.issubset({l.name for l in staple_lines})
+
+
+def test_never_order_list_is_honoured(state):
+    assert not any("bread" == line.name for line in state["grocery_list"].all_lines)
+
+
+def test_unmergeable_units_are_flagged_for_review(state):
+    """Garlic arrives as both cloves and heads; the system must not guess."""
+    review = state["grocery_list"].review_needed
+    assert any(line.name == "garlic" for line in review)
+
+
+def test_every_line_traces_back_to_a_source(state):
+    for line in state["grocery_list"].all_lines:
+        assert line.needed_for or line.from_staple_rule, f"{line.name} has no provenance"
+
+
+def test_approval_resumes_the_suspended_run():
+    orch = make_orchestrator()
+    orch.plan_week(WEEK)
+    resumed = orch.resume(WEEK, ApprovalDecision(approved=True, decided_at=WEEK))
+    assert resumed["plan"].status is PlanStatus.APPROVED
+    assert resumed["status"] == "approved"
+
+
+def test_rejection_excludes_the_recipe_and_replans():
+    orch = make_orchestrator()
+    first = orch.plan_week(WEEK)
+    dropped = first["plan"].recipe_ids[0]
+
+    resumed = orch.resume(
+        WEEK,
+        ApprovalDecision(approved=False, decided_at=WEEK, rejected_recipe_ids=[dropped]),
+    )
+    assert dropped in resumed["excluded_recipe_ids"]
+    assert dropped not in resumed["plan"].recipe_ids
+
+
+def test_state_survives_a_checkpoint_round_trip():
+    """The approval interrupt means every run is serialized; prove it can be read back."""
+    orch = make_orchestrator()
+    orch.plan_week(WEEK)
+    snapshot = orch.state(WEEK)
+    assert snapshot.values["plan"].week_start == WEEK
+    assert len(snapshot.values["candidate_recipes"]) > 0

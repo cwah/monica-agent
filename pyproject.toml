@@ -1,0 +1,36 @@
+[project]
+name = "meal-agent"
+version = "0.1.0"
+description = "Autonomous family meal planning orchestrator"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "pydantic-settings>=2.3",
+    "langgraph>=0.2",
+    "python-telegram-bot>=21.0",
+    "notion-client>=2.2",
+    "recipe-scrapers>=15.0",
+    "google-api-python-client>=2.130",
+    "google-auth-oauthlib>=1.2",
+    "anthropic>=0.40",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0", "pytest-asyncio>=0.23", "ruff>=0.5", "mypy>=1.10"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/meal_agent"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+asyncio_mode = "auto"

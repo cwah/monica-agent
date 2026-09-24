@@ -1,0 +1,5 @@
+# Copy to seed/local.yaml and fill in. Values here are deep-merged over
+# household.yaml, so this file only needs the keys you want to override.
+
+store:
+  address: ""   # street address, used for the pickup order

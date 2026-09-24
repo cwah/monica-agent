@@ -1,0 +1,81 @@
+# Household profile.
+#
+# The source of truth for household configuration. On first run, `seed.loader`
+# validates this into a HouseholdProfile and pushes it to Notion.
+
+adults: 2
+
+infants:
+  - feeding_style: combination
+    introduced_allergens: []
+    notes: >-
+      Starting solids. Takes both purees and soft finger foods. Pull their
+      portion before salting or saucing. Iron is the thing to watch.
+
+cooks_per_week: 3
+leftover_nights_per_cook: 1
+default_batch_scale: 2 # every recipe is cooked as a double batch
+
+preferred_cuisines: [korean, japanese, chinese, thai, vietnamese, asian_other]
+max_active_minutes: 30
+prefer_single_vessel: true
+require_complete_meal: true # protein + vegetable + carbohydrate in one dish
+
+# Applies only to recipes the agent proposes. Anything already in the recipe box
+# is user-vetted and exempt - see Recipe.meets_quality_floor.
+min_source_stars: 4.5
+min_source_reviews: 100
+
+never_order:
+  - bread # bought from a local bakery. Bagels are a separate, allowed item.
+
+store:
+  name: Whole Foods Market
+  location: Potrero Hill
+  # Street address lives in seed/local.yaml (gitignored) - see loader.load_household.
+  fulfillment: pickup
+  order_weekdays: [6, 2] # Sunday and Wednesday (Mon=0)
+  order_covers_days: 4
+
+dietary_rules:
+  - id: dairy_free
+    kind: exclude
+    severity: hard
+    rationale: >-
+      Dairy-free household, but substitution is easy and acceptable for butter,
+      milk and yogurt. A recipe is only blocked when dairy is structural - cream
+      sauces, gratins, cheese-bound bakes - where removing it breaks the dish.
+    ingredient_patterns:
+      - butter
+      - " milk"
+      - yogurt
+      - cream
+      - parmesan
+      - cheese
+      - mozzarella
+      - ricotta
+    allows_substitution: true
+    accepted_substitutes:
+      - Earth Balance vegan buttery sticks
+      - 365 unsweetened original almond yogurt
+      - oat milk
+      - nutritional yeast
+
+  - id: coconut_fat_cadence
+    kind: limit_cadence
+    severity: hard
+    rationale: >-
+      Coconut milk and cream are high in saturated fat. At most one batch per
+      fortnight; since a batch feeds two nights, that is one coconut-based cook
+      every two weeks.
+    ingredient_patterns:
+      - coconut milk
+      - coconut cream
+      - coconut oil
+    max_occurrences: 1
+    window_days: 14
+
+  - id: prefer_asian
+    kind: prefer
+    severity: soft
+    rationale: Prefer Asian recipes where the rest of the constraints allow.

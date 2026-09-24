@@ -1,0 +1,250 @@
+"""Meal Planner node.
+
+Selection is **deterministic and scored**, not delegated to an LLM. The reason is
+inspectability: when the plan puts japchae on Sunday you can read the scoring
+breakdown and see exactly which terms drove it. An LLM is used only to write the
+human-facing rationale prose *after* the choice is made, where a hallucination is
+cosmetic rather than structural.
+
+Algorithm:
+1. Choose cook days - spread across the week, preferring low-calendar-load days.
+2. Score every candidate recipe for each cook day.
+3. Greedily assign the best (day, recipe) pair, then re-score; each pick changes
+   the scores of the rest via the variety penalties.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+from decimal import Decimal
+
+from ...models import (
+    CookSession,
+    Cuisine,
+    DayLoad,
+    HouseholdProfile,
+    MealPlan,
+    PlanStatus,
+    Protein,
+    Recipe,
+    ReheatQuality,
+    Vessel,
+)
+from ...integrations.protocols import LLMPort
+from ..state import PlanningState, TraceEvent
+
+
+@dataclass
+class ScoreCard:
+    """Every term that contributed, kept for the trace."""
+
+    recipe_id: str
+    day: date
+    terms: dict[str, float] = field(default_factory=dict)
+
+    @property
+    def total(self) -> float:
+        return sum(self.terms.values())
+
+    def explain(self) -> str:
+        parts = [f"{k}{v:+.1f}" for k, v in sorted(self.terms.items(), key=lambda kv: -abs(kv[1]))]
+        return f"{self.total:+.1f} (" + ", ".join(parts) + ")"
+
+
+# Weights are module-level so they are trivially tunable and visible.
+W_CUISINE_PREFERRED = 3.0
+W_SINGLE_VESSEL = 2.0
+W_WITHIN_TIME_BUDGET = 2.5
+W_OVER_TIME_BUDGET = -4.0
+W_BUSY_DAY_QUICK = 3.0
+W_REHEAT_IMPROVES = 2.0
+W_REHEAT_POOR = -3.0
+W_PROTEIN_REPEAT = -5.0
+W_CUISINE_REPEAT = -1.5
+W_USER_RATING = 1.0
+W_RECENTLY_COOKED = -2.0
+W_COMPLETE_MEAL = 1.5
+
+
+def _score(
+    recipe: Recipe,
+    day: date,
+    load: DayLoad,
+    household: HouseholdProfile,
+    already_chosen: list[Recipe],
+) -> ScoreCard:
+    card = ScoreCard(recipe_id=recipe.id, day=day)
+
+    if recipe.cuisine in household.preferred_cuisines:
+        card.terms["preferred_cuisine"] = W_CUISINE_PREFERRED
+
+    if household.prefer_single_vessel and recipe.vessel.is_single_vessel:
+        card.terms["single_vessel"] = W_SINGLE_VESSEL
+
+    active = recipe.active_minutes or recipe.total_minutes or 999
+    budget = load.cooking_budget_minutes
+    if active <= min(budget, household.max_active_minutes):
+        card.terms["within_time_budget"] = W_WITHIN_TIME_BUDGET
+    elif active > budget:
+        card.terms["over_time_budget"] = W_OVER_TIME_BUDGET
+
+    # A busy evening strongly favours the quickest options.
+    if load.is_busy and active <= 25:
+        card.terms["quick_on_busy_day"] = W_BUSY_DAY_QUICK
+
+    if recipe.reheat_quality is ReheatQuality.IMPROVES:
+        card.terms["reheats_well"] = W_REHEAT_IMPROVES
+    elif recipe.reheat_quality is ReheatQuality.POOR:
+        card.terms["reheats_poorly"] = W_REHEAT_POOR
+
+    # Variety: penalise proteins and cuisines already used this week.
+    chosen_proteins = {p for r in already_chosen for p in r.proteins if p is not Protein.NONE}
+    overlap = chosen_proteins.intersection(recipe.proteins)
+    if overlap:
+        card.terms["protein_repeat"] = W_PROTEIN_REPEAT * len(overlap)
+
+    if any(r.cuisine is recipe.cuisine for r in already_chosen):
+        card.terms["cuisine_repeat"] = W_CUISINE_REPEAT
+
+    if recipe.user_rating:
+        card.terms["user_rating"] = W_USER_RATING * (recipe.user_rating - 3)
+
+    if household.require_complete_meal and _is_complete_meal(recipe):
+        card.terms["complete_meal"] = W_COMPLETE_MEAL
+
+    return card
+
+
+def _is_complete_meal(recipe: Recipe) -> bool:
+    """Protein + vegetable + carbohydrate in one dish.
+
+    Heuristic on ingredient categories; a recipe can override by tagging itself
+    'complete_meal'.
+    """
+    if "complete_meal" in recipe.tags:
+        return True
+    has_protein = any(p is not Protein.NONE for p in recipe.proteins)
+    names = " ".join(i.key for i in recipe.ingredients)
+    has_carb = any(
+        token in names
+        for token in ("rice", "noodle", "potato", "pasta", "gnocchi", "bean", "chickpea", "tortilla")
+    )
+    return has_protein and has_carb
+
+
+def _choose_cook_days(week_start: date, loads: list[DayLoad], count: int) -> list[date]:
+    """Spread cooks across the week, preferring quieter days.
+
+    Cooking every other day is the natural fit for cook-then-leftovers, so we
+    start from an even spread and then nudge each slot toward the least busy of
+    its immediate neighbours.
+    """
+    if count <= 0:
+        return []
+    by_day = {load.day: load for load in loads}
+    stride = max(1, 7 // count)
+    chosen: list[date] = []
+
+    for i in range(count):
+        ideal = week_start + timedelta(days=i * stride)
+        window = [ideal + timedelta(days=d) for d in (0, 1, -1)]
+        window = [
+            d
+            for d in window
+            if week_start <= d <= week_start + timedelta(days=6) and d not in chosen
+        ]
+        if not window:
+            continue
+        chosen.append(min(window, key=lambda d: by_day[d].busy_minutes if d in by_day else 0))
+
+    return sorted(chosen)
+
+
+def build_planner_node(llm: LLMPort | None = None):
+    def meal_planner(state: PlanningState) -> dict:
+        household: HouseholdProfile = state["household"]
+        candidates: list[Recipe] = list(state.get("candidate_recipes", []))
+        loads: list[DayLoad] = state.get("day_loads", [])
+        excluded = set(state.get("excluded_recipe_ids", []))
+        candidates = [r for r in candidates if r.id not in excluded]
+
+        cook_days = _choose_cook_days(state["week_start"], loads, household.cooks_per_week)
+        load_by_day = {load.day: load for load in loads}
+
+        chosen: list[Recipe] = []
+        sessions: list[CookSession] = []
+        scorecards: list[str] = []
+
+        for day in cook_days:
+            load = load_by_day.get(day, DayLoad(day=day))
+            pool = [r for r in candidates if r.id not in {c.id for c in chosen}]
+            if not pool:
+                break
+
+            cards = [_score(r, day, load, household, chosen) for r in pool]
+            best_index = max(range(len(cards)), key=lambda i: cards[i].total)
+            best_recipe, best_card = pool[best_index], cards[best_index]
+
+            covers = [day] + [
+                day + timedelta(days=n + 1) for n in range(household.leftover_nights_per_cook)
+            ]
+            covers = [d for d in covers if d <= state["week_start"] + timedelta(days=6)]
+
+            sessions.append(
+                CookSession(
+                    day=day,
+                    recipe_id=best_recipe.id,
+                    scale=household.default_batch_scale,
+                    covers=covers,
+                    est_active_minutes=best_recipe.active_minutes,
+                )
+            )
+            chosen.append(best_recipe)
+            scorecards.append(f"{day.isoformat()} -> {best_recipe.title}: {best_card.explain()}")
+
+        plan = MealPlan(
+            week_start=state["week_start"],
+            cook_sessions=sessions,
+            status=PlanStatus.DRAFT,
+            revision=state.get("revision", 0),
+        )
+        plan.rebuild_meals()
+        plan.rationale = _rationale(plan, chosen, llm)
+
+        return {
+            "plan": plan,
+            "trace": [
+                TraceEvent(
+                    node="meal_planner",
+                    summary=f"selected {len(sessions)} cooks from {len(candidates)} candidates",
+                    detail={"scores": scorecards},
+                )
+            ],
+        }
+
+    return meal_planner
+
+
+def _rationale(plan: MealPlan, chosen: list[Recipe], llm: LLMPort | None) -> str:
+    """Prose explanation. Falls back to a deterministic summary without an LLM."""
+    proteins = sorted({p.value for r in chosen for p in r.proteins if p is not Protein.NONE})
+    cuisines = sorted({r.cuisine.value for r in chosen})
+    summary = (
+        f"{len(chosen)} cooks covering {len([m for m in plan.meals if m.kind.value != 'flex'])} "
+        f"dinners. Proteins: {', '.join(proteins) or 'none'}. Cuisines: {', '.join(cuisines)}."
+    )
+    if llm is None:
+        return summary
+
+    try:
+        return llm.complete(
+            system=(
+                "You explain a week's meal plan to the person who will cook it. "
+                "Two or three sentences. Concrete, no filler, no adjectives like "
+                "'delicious'. Name the tradeoff you made."
+            ),
+            user="\n".join([summary, *[r.prompt_context() for r in chosen]]),
+        )
+    except Exception:  # noqa: BLE001 - rationale is cosmetic; never fail the run
+        return summary

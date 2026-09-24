@@ -1,0 +1,263 @@
+"""Notion-backed repositories.
+
+Notion is both the database and the UI here, which drives two rules:
+
+1. **Never overwrite page content wholesale.** Properties are safe to replace;
+   blocks hold human writing. The Household Modifications callout is replaced
+   only as a whole block, and only when we are the ones changing it.
+2. **Validate on read.** Anything a human can edit in a Notion UI will
+   eventually be edited into a shape the code did not expect. Rows that fail
+   validation are skipped and reported rather than crashing a planning run.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date
+
+from ...models import (
+    GroceryList,
+    HouseholdProfile,
+    MealPlan,
+    PantryItem,
+    PantrySnapshot,
+    Quantity,
+    Recipe,
+    StapleRule,
+    Unit,
+)
+from . import mappers
+
+log = logging.getLogger(__name__)
+
+
+class NotionRecipeRepository:
+    def __init__(self, client, database_id: str) -> None:
+        self._client = client
+        self._db = database_id
+
+    # -- read ------------------------------------------------------------
+
+    def list_recipes(self, *, only_active: bool = True) -> list[Recipe]:
+        recipes: list[Recipe] = []
+        cursor = None
+        while True:
+            payload = {"database_id": self._db, "page_size": 100}
+            if cursor:
+                payload["start_cursor"] = cursor
+            response = self._client.databases.query(**payload)
+
+            for page in response["results"]:
+                try:
+                    recipes.append(self._hydrate(page))
+                except Exception:  # noqa: BLE001 - one bad row must not kill the run
+                    log.exception("skipping unparseable recipe page %s", page.get("id"))
+
+            if not response.get("has_more"):
+                break
+            cursor = response.get("next_cursor")
+        return recipes
+
+    def get_recipe(self, recipe_id: str) -> Recipe | None:
+        response = self._client.databases.query(
+            database_id=self._db,
+            filter={"property": "Slug", "rich_text": {"equals": recipe_id}},
+            page_size=1,
+        )
+        results = response.get("results", [])
+        return self._hydrate(results[0]) if results else None
+
+    def _hydrate(self, page: dict) -> Recipe:
+        blocks = self._blocks_with_children(page["id"])
+        return mappers.RecipeMapper.from_page(
+            page,
+            ingredients=mappers.parse_ingredient_blocks(blocks),
+            mods=mappers.parse_modifications_callout(blocks),
+        )
+
+    def _blocks_with_children(self, block_id: str, depth: int = 0) -> list[dict]:
+        """Fetch children, one level deep - enough for the callout's paragraphs."""
+        if depth > 1:
+            return []
+        response = self._client.blocks.children.list(block_id=block_id, page_size=100)
+        blocks = response.get("results", [])
+        for block in blocks:
+            if block.get("has_children"):
+                block["children"] = self._blocks_with_children(block["id"], depth + 1)
+        return blocks
+
+    # -- write -----------------------------------------------------------
+
+    def upsert_recipe(self, recipe: Recipe) -> Recipe:
+        existing = self.get_recipe(recipe.id)
+        properties = mappers.RecipeMapper.to_properties(recipe)
+
+        if existing and existing.notion_page_id:
+            # Re-ingesting from source: update properties and the base ingredient
+            # blocks, but carry the human's modifications forward untouched.
+            self._client.pages.update(page_id=existing.notion_page_id, properties=properties)
+            recipe = recipe.model_copy(
+                update={
+                    "notion_page_id": existing.notion_page_id,
+                    "modifications": existing.modifications or recipe.modifications,
+                }
+            )
+            self._replace_modifications_callout(existing.notion_page_id, recipe)
+            return recipe
+
+        children = mappers.ingredients_to_blocks(recipe)
+        children.append(mappers.modifications_callout(recipe.modifications))
+        page = self._client.pages.create(
+            parent={"database_id": self._db},
+            properties=properties,
+            children=children,
+            **(
+                {"cover": {"type": "external", "external": {"url": str(recipe.cover_image_url)}}}
+                if recipe.cover_image_url
+                else {}
+            ),
+        )
+        return recipe.model_copy(update={"notion_page_id": page["id"]})
+
+    def _replace_modifications_callout(self, page_id: str, recipe: Recipe) -> None:
+        """Delete the old callout and append a fresh one. Never edits siblings."""
+        for block in self._client.blocks.children.list(block_id=page_id).get("results", []):
+            if block.get("type") != "callout":
+                continue
+            heading = "".join(
+                t.get("plain_text", "") for t in block["callout"].get("rich_text", [])
+            )
+            if mappers.MODIFICATIONS_HEADING in heading:
+                self._client.blocks.delete(block_id=block["id"])
+        self._client.blocks.children.append(
+            block_id=page_id, children=[mappers.modifications_callout(recipe.modifications)]
+        )
+
+
+class NotionPantryRepository:
+    def __init__(self, client, database_id: str) -> None:
+        self._client = client
+        self._db = database_id
+
+    def snapshot(self, on: date) -> PantrySnapshot:
+        response = self._client.databases.query(database_id=self._db, page_size=100)
+        items: list[PantryItem] = []
+        staples: list[StapleRule] = []
+
+        for page in response.get("results", []):
+            props = page.get("properties", {})
+            name = mappers.read_rich_text(props.get("Name"))
+            if not name:
+                continue
+
+            amount = mappers.read_number(props.get("Quantity"))
+            unit = mappers.read_select(props.get("Unit")) or "count"
+            quantity = (
+                Quantity.of(amount, Unit(unit)) if amount is not None else Quantity.unspecified()
+            )
+            category = mappers.read_select(props.get("Category")) or "pantry"
+
+            if mappers.read_checkbox(props.get("Recurring")):
+                staples.append(
+                    StapleRule(
+                        name=name,
+                        product=mappers.read_rich_text(props.get("Product")) or name,
+                        category=category,
+                        cadence_days=int(mappers.read_number(props.get("Cadence Days")) or 7),
+                        quantity_per_purchase=quantity,
+                        last_purchased=_read_date(props.get("Last Purchased")),
+                    )
+                )
+            else:
+                items.append(
+                    PantryItem(
+                        name=name,
+                        quantity=quantity,
+                        category=category,
+                        is_staple=mappers.read_checkbox(props.get("Assumed On Hand")),
+                        notion_page_id=page["id"],
+                    )
+                )
+
+        return PantrySnapshot(captured_at=on, items=items, staples=staples)
+
+    def mark_purchased(self, staple_name: str, on: date) -> None:
+        response = self._client.databases.query(
+            database_id=self._db,
+            filter={"property": "Name", "title": {"equals": staple_name}},
+            page_size=1,
+        )
+        for page in response.get("results", []):
+            self._client.pages.update(
+                page_id=page["id"],
+                properties={"Last Purchased": {"date": {"start": on.isoformat()}}},
+            )
+
+
+class NotionPlanRepository:
+    def __init__(self, client, plans_db: str, grocery_db: str) -> None:
+        self._client = client
+        self._plans_db = plans_db
+        self._grocery_db = grocery_db
+
+    def save_plan(self, plan: MealPlan) -> MealPlan:
+        properties = {
+            "Name": {"title": mappers.rich_text(f"Week of {plan.week_start.isoformat()}")},
+            "Week Start": {"date": {"start": plan.week_start.isoformat()}},
+            "Status": {"select": {"name": plan.status.value}},
+            "Revision": {"number": plan.revision},
+            "Rationale": {"rich_text": mappers.rich_text(plan.rationale[:2000])},
+        }
+        if plan.notion_page_id:
+            self._client.pages.update(page_id=plan.notion_page_id, properties=properties)
+            return plan
+
+        page = self._client.pages.create(
+            parent={"database_id": self._plans_db},
+            properties=properties,
+            children=self._plan_blocks(plan),
+        )
+        return plan.model_copy(update={"notion_page_id": page["id"]})
+
+    def _plan_blocks(self, plan: MealPlan) -> list[dict]:
+        rows = []
+        for meal in plan.meals:
+            label = meal.recipe_id or meal.note or "-"
+            rows.append(
+                {
+                    "object": "block",
+                    "type": "bulleted_list_item",
+                    "bulleted_list_item": {
+                        "rich_text": mappers.rich_text(
+                            f"{meal.day:%a %b %-d} - {meal.kind.value}: {label}"
+                        )
+                    },
+                }
+            )
+        return rows
+
+    def save_grocery_list(self, grocery: GroceryList) -> GroceryList:
+        for order in grocery.orders:
+            for line in order.lines:
+                self._client.pages.create(
+                    parent={"database_id": self._grocery_db},
+                    properties={
+                        "Name": {"title": mappers.rich_text(line.name)},
+                        "Quantity": {"rich_text": mappers.rich_text(line.quantity.humanized())},
+                        "Category": {"select": {"name": line.category.value}},
+                        "Order": {"number": order.index},
+                        "Place On": {"date": {"start": order.place_on.isoformat()}},
+                        "Needed For": {
+                            "rich_text": mappers.rich_text(", ".join(line.needed_for))
+                        },
+                        "Needs Review": {"checkbox": line.needs_review},
+                    },
+                )
+        return grocery
+
+
+def _read_date(prop: dict | None) -> date | None:
+    if not prop or not prop.get("date"):
+        return None
+    raw = prop["date"].get("start")
+    return date.fromisoformat(raw[:10]) if raw else None

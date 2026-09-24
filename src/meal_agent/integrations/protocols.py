@@ -1,0 +1,89 @@
+"""Ports for every external system.
+
+The graph depends on these Protocols, never on `notion_client` or
+`googleapiclient` directly. Two payoffs:
+
+- The whole planning graph runs in tests against in-memory fakes, no network.
+- Swapping Notion for something else is a new adapter, not a graph rewrite.
+
+Adapters live in `integrations/notion`, `integrations/calendar`,
+`integrations/telegram`.
+"""
+
+from __future__ import annotations
+
+from datetime import date
+from typing import Protocol, runtime_checkable
+
+from ..models import (
+    BusySlot,
+    GroceryList,
+    HouseholdProfile,
+    MealPlan,
+    PantrySnapshot,
+    Recipe,
+)
+
+
+@runtime_checkable
+class RecipeRepository(Protocol):
+    """Recipe storage. Backed by a Notion database in production."""
+
+    def list_recipes(self, *, only_active: bool = True) -> list[Recipe]: ...
+
+    def get_recipe(self, recipe_id: str) -> Recipe | None: ...
+
+    def upsert_recipe(self, recipe: Recipe) -> Recipe:
+        """Create or update. Must preserve the Household Modifications block."""
+        ...
+
+
+@runtime_checkable
+class PantryRepository(Protocol):
+    def snapshot(self, on: date) -> PantrySnapshot: ...
+
+    def mark_purchased(self, staple_name: str, on: date) -> None:
+        """Advance a staple's cadence clock after an order is placed."""
+        ...
+
+
+@runtime_checkable
+class HouseholdRepository(Protocol):
+    def load_profile(self) -> HouseholdProfile: ...
+
+
+@runtime_checkable
+class PlanRepository(Protocol):
+    def save_plan(self, plan: MealPlan) -> MealPlan: ...
+
+    def save_grocery_list(self, grocery: GroceryList) -> GroceryList: ...
+
+
+@runtime_checkable
+class CalendarPort(Protocol):
+    def busy_slots(self, start: date, end: date) -> list[BusySlot]: ...
+
+
+@runtime_checkable
+class ApprovalPort(Protocol):
+    """Human-in-the-loop gate.
+
+    `request_approval` must be non-blocking: it pushes a message with inline
+    keyboard buttons and returns. The graph interrupts, and the bot's callback
+    handler resumes it with the decision.
+    """
+
+    def request_approval(self, plan: MealPlan, grocery: GroceryList) -> str:
+        """Send the approval prompt; return a correlation token."""
+        ...
+
+    def notify(self, text: str) -> None: ...
+
+
+@runtime_checkable
+class LLMPort(Protocol):
+    """Used for planning rationale, recipe parsing fallback, and vision."""
+
+    def complete(self, system: str, user: str, *, json_schema: dict | None = None) -> str: ...
+
+    def vision(self, system: str, user: str, image_bytes: bytes, media_type: str) -> str: ...

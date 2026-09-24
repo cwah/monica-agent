@@ -1,0 +1,311 @@
+"""Telegram bot: the only human interface.
+
+Three responsibilities:
+
+1. **Ingestion** - a pasted URL or an uploaded photo becomes a staged recipe the
+   user confirms before it is written to Notion.
+2. **Planning** - /plan starts a graph run, which suspends at the approval node.
+3. **Resuming** - a button tap resumes the suspended run with a decision.
+
+Authorisation is a hard allowlist on chat id. This bot can eventually place
+grocery orders, so an unknown chat gets nothing, not even an error that confirms
+the bot exists.
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, timedelta
+from typing import Any
+
+from telegram import Update
+from telegram.constants import ParseMode
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from ...graph.state import ApprovalDecision
+from ...models import GroceryList, MealPlan
+from . import keyboards as kb
+from . import render
+
+log = logging.getLogger(__name__)
+
+URL_PATTERN = r"https?://\S+"
+
+
+def next_sunday(today: date | None = None) -> date:
+    today = today or date.today()
+    # weekday(): Mon=0 .. Sun=6. Always the *next* Sunday, never today.
+    return today + timedelta(days=(6 - today.weekday()) % 7 or 7)
+
+
+class MealAgentBot:
+    def __init__(
+        self,
+        *,
+        token: str,
+        allowed_chat_ids: list[int],
+        orchestrator,
+        recipes,
+        llm=None,
+    ) -> None:
+        self._token = token
+        self._allowed = set(allowed_chat_ids)
+        self._orchestrator = orchestrator
+        self._recipes = recipes
+        self._llm = llm
+        #: Recipes parsed but not yet confirmed, keyed by a short token.
+        self._staging: dict[str, Any] = {}
+        #: Chat to notify when the graph reaches the approval node.
+        self._approval_chat: int | None = None
+
+    # -- wiring ----------------------------------------------------------
+
+    def build(self) -> Application:
+        app = Application.builder().token(self._token).build()
+        app.add_handler(CommandHandler("start", self.cmd_start))
+        app.add_handler(CommandHandler("plan", self.cmd_plan))
+        app.add_handler(CommandHandler("status", self.cmd_status))
+        app.add_handler(MessageHandler(filters.Regex(URL_PATTERN), self.on_url))
+        app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
+        app.add_handler(CallbackQueryHandler(self.on_callback))
+        return app
+
+    def run(self) -> None:
+        self.build().run_polling()
+
+    # -- guards ----------------------------------------------------------
+
+    def _authorized(self, update: Update) -> bool:
+        chat = update.effective_chat
+        if chat is None or chat.id not in self._allowed:
+            log.warning("rejected message from unauthorized chat %s", chat.id if chat else "?")
+            return False
+        return True
+
+    # -- commands --------------------------------------------------------
+
+    async def cmd_start(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        self._approval_chat = update.effective_chat.id
+        await update.message.reply_text(
+            "Send a recipe link or a photo to add it. /plan builds next week."
+        )
+
+    async def cmd_plan(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        self._approval_chat = update.effective_chat.id
+
+        week = next_sunday()
+        if ctx.args:
+            try:
+                week = date.fromisoformat(ctx.args[0])
+            except ValueError:
+                await update.message.reply_text("Date must be YYYY-MM-DD.")
+                return
+
+        await update.message.reply_text(f"Planning week of {week:%b %-d}...")
+        state = self._orchestrator.plan_week(week)
+        await self._send_approval(update.effective_chat.id, ctx, state, week)
+
+    async def cmd_status(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        snapshot = self._orchestrator.state(next_sunday())
+        pending = getattr(snapshot, "next", None)
+        await update.message.reply_text(
+            f"Next node: {pending or 'idle'}" if pending else "No run in progress."
+        )
+
+    # -- ingestion -------------------------------------------------------
+
+    async def on_url(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        import re
+
+        from ...ingestion.web import ingest_url
+
+        match = re.search(URL_PATTERN, update.message.text or "")
+        if not match:
+            return
+        await update.message.reply_text("Reading that recipe...")
+
+        try:
+            result = ingest_url(match.group(), llm=self._llm)
+        except Exception as exc:  # noqa: BLE001 - report, never crash the bot
+            await update.message.reply_text(f"Could not parse that page: {exc}")
+            return
+
+        token = result.recipe.id[:40]
+        self._staging[token] = result
+        await update.message.reply_text(
+            render.render_ingestion(result),
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=kb.ingestion_keyboard(token),
+        )
+
+    async def on_photo(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        if self._llm is None:
+            await update.message.reply_text("Image ingestion needs an LLM configured.")
+            return
+
+        from ...ingestion.vision import ingest_image
+
+        photo = update.message.photo[-1]  # highest resolution
+        file = await ctx.bot.get_file(photo.file_id)
+        image_bytes = bytes(await file.download_as_bytearray())
+
+        await update.message.reply_text("Reading that photo...")
+        try:
+            result = ingest_image(
+                image_bytes, llm=self._llm, title_hint=update.message.caption or None
+            )
+        except Exception as exc:  # noqa: BLE001
+            await update.message.reply_text(f"Could not read that image: {exc}")
+            return
+
+        token = result.recipe.id[:40]
+        self._staging[token] = result
+        await update.message.reply_text(
+            render.render_ingestion(result),
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=kb.ingestion_keyboard(token),
+        )
+
+    # -- callbacks -------------------------------------------------------
+
+    async def on_callback(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        query = update.callback_query
+        await query.answer()
+        action, key = kb.decode(query.data or "")
+
+        if action == kb.ACTION_CONFIRM_INGEST:
+            result = self._staging.pop(key, None)
+            if result is None:
+                await query.edit_message_text("That recipe is no longer staged.")
+                return
+            saved = self._recipes.upsert_recipe(result.recipe)
+            await query.edit_message_text(f"Saved *{saved.title}*.", parse_mode=ParseMode.MARKDOWN)
+            return
+
+        if action == kb.ACTION_DISCARD_INGEST:
+            self._staging.pop(key, None)
+            await query.edit_message_text("Discarded.")
+            return
+
+        if action in (kb.ACTION_APPROVE, kb.ACTION_REJECT):
+            await self._resume(query, action, key)
+            return
+
+        if action in (kb.ACTION_SHOW_PLAN, kb.ACTION_SHOW_LIST):
+            week = date.fromisoformat(key)
+            snapshot = self._orchestrator.state(week)
+            values = getattr(snapshot, "values", {}) or {}
+            plan: MealPlan | None = values.get("plan")
+            grocery: GroceryList | None = values.get("grocery_list")
+            lookup = {r.id: r for r in values.get("candidate_recipes", [])}
+
+            if action == kb.ACTION_SHOW_PLAN and plan:
+                text = render.render_plan(plan, lookup)
+            elif grocery:
+                text = render.render_grocery(grocery)
+            else:
+                text = "Nothing to show yet."
+
+            await query.edit_message_text(
+                text, parse_mode=ParseMode.MARKDOWN, reply_markup=kb.approval_keyboard(week)
+            )
+            return
+
+        if action == kb.ACTION_SWAP:
+            week = date.fromisoformat(key)
+            snapshot = self._orchestrator.state(week)
+            plan = (getattr(snapshot, "values", {}) or {}).get("plan")
+            ids = plan.recipe_ids if plan else []
+            await query.edit_message_reply_markup(reply_markup=kb.swap_keyboard(week, ids))
+
+    async def _resume(self, query, action: str, key: str) -> None:
+        """Resume the suspended graph with the human's decision."""
+        approved = action == kb.ACTION_APPROVE
+        # On reject, `key` may be a recipe id rather than a week.
+        try:
+            week = date.fromisoformat(key)
+            rejected: list[str] = []
+        except ValueError:
+            week = next_sunday()
+            rejected = [key]
+
+        decision = ApprovalDecision(
+            approved=approved,
+            decided_at=date.today(),
+            decided_by=str(query.from_user.id) if query.from_user else None,
+            rejected_recipe_ids=rejected,
+        )
+
+        await query.edit_message_text(
+            "Approved. Building the order next."
+            if approved
+            else "Replanning without that meal..."
+        )
+        state = self._orchestrator.resume(week, decision)
+
+        if state.get("status") == "awaiting_approval" or "grocery_list" in state:
+            await self._send_approval(query.message.chat_id, None, state, week)
+
+    # -- outbound --------------------------------------------------------
+
+    async def _send_approval(self, chat_id: int, ctx, state, week: date) -> None:
+        plan = state.get("plan")
+        grocery = state.get("grocery_list")
+        if plan is None:
+            return
+        lookup = {r.id: r for r in state.get("candidate_recipes", [])}
+
+        text = render.render_plan(plan, lookup)
+        if grocery:
+            text += f"\n\n_{len(grocery.all_lines)} items across {len(grocery.orders)} orders._"
+
+        bot = ctx.bot if ctx else None
+        if bot is None:
+            from telegram import Bot
+
+            bot = Bot(self._token)
+
+        await bot.send_message(
+            chat_id=chat_id,
+            text=text,
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=kb.approval_keyboard(week),
+        )
+
+
+class TelegramApprover:
+    """ApprovalPort implementation.
+
+    Deliberately synchronous and side-effect-light: the graph calls this, then
+    interrupts. Actual delivery happens on the bot's event loop.
+    """
+
+    def __init__(self, bot: MealAgentBot) -> None:
+        self._bot = bot
+        self.pending: list[tuple[MealPlan, GroceryList]] = []
+
+    def request_approval(self, plan: MealPlan, grocery: GroceryList) -> str:
+        self.pending.append((plan, grocery))
+        return f"approval-{plan.week_start.isoformat()}"
+
+    def notify(self, text: str) -> None:
+        log.info("notify: %s", text)
