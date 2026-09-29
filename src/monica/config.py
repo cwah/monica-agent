@@ -13,7 +13,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
-        env_file=".env", env_prefix="MEAL_AGENT_", extra="ignore"
+        env_file=".env", env_prefix="MONICA_", extra="ignore"
     )
 
     # -- Telegram --------------------------------------------------------

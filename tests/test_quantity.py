@@ -4,7 +4,7 @@ from decimal import Decimal
 
 import pytest
 
-from meal_agent.models import Dimension, IncompatibleUnits, Quantity, Unit, sum_quantities
+from monica.models import Dimension, IncompatibleUnits, Quantity, Unit, sum_quantities
 
 
 def test_mass_converts_and_adds():

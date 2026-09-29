@@ -2,9 +2,9 @@
 
 from decimal import Decimal
 
-from meal_agent.models import Ingredient, Quantity, Unit
-from meal_agent.models.recipe import HouseholdModification
-from meal_agent.seed import loader
+from monica.models import Ingredient, Quantity, Unit
+from monica.models.recipe import HouseholdModification
+from monica.seed import loader
 
 
 def _japchae():
