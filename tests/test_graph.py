@@ -4,9 +4,9 @@ from datetime import date, timedelta
 
 import pytest
 
-from meal_agent.graph.orchestrator import Orchestrator
-from meal_agent.graph.state import ApprovalDecision
-from meal_agent.integrations.memory import (
+from monica.graph.orchestrator import Orchestrator
+from monica.graph.state import ApprovalDecision
+from monica.integrations.memory import (
     InMemoryHouseholdRepository,
     InMemoryPantryRepository,
     InMemoryPlanRepository,
@@ -14,8 +14,8 @@ from meal_agent.integrations.memory import (
     RecordingApprover,
     StaticCalendar,
 )
-from meal_agent.graph.nodes.grocery import PERISHABLE_CATEGORIES
-from meal_agent.models import BusySlot, MealKind, PlanStatus, Severity
+from monica.graph.nodes.grocery import PERISHABLE_CATEGORIES
+from monica.models import BusySlot, MealKind, PlanStatus, Severity
 
 WEEK = date(2026, 9, 27)
 

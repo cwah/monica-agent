@@ -13,9 +13,9 @@ from datetime import date, timedelta
 
 sys.path.insert(0, "src")
 
-from meal_agent.graph.orchestrator import Orchestrator  # noqa: E402
-from meal_agent.graph.state import ApprovalDecision  # noqa: E402
-from meal_agent.integrations.memory import (  # noqa: E402
+from monica.graph.orchestrator import Orchestrator  # noqa: E402
+from monica.graph.state import ApprovalDecision  # noqa: E402
+from monica.integrations.memory import (  # noqa: E402
     InMemoryHouseholdRepository,
     InMemoryPantryRepository,
     InMemoryPlanRepository,
@@ -23,7 +23,7 @@ from meal_agent.integrations.memory import (  # noqa: E402
     RecordingApprover,
     StaticCalendar,
 )
-from meal_agent.models import BusySlot  # noqa: E402
+from monica.models import BusySlot  # noqa: E402
 
 WEEK = date.fromisoformat(sys.argv[1]) if len(sys.argv) > 1 else date(2026, 9, 27)
 

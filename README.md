@@ -1,8 +1,11 @@
-# Meal Agent
+# Monica
 
 An autonomous weekly meal-planning orchestrator for one household: plans dinners,
 enforces dietary rules, computes a grocery list split across the store's order
 windows, and asks a human to approve it over Telegram.
+
+Named for Monica Geller — a professional cook with strong opinions about how a
+kitchen should be organized.
 
 ```
               Telegram  (the only human interface)
@@ -40,7 +43,7 @@ the grocery list. It is the fastest way to see what the system does and why.
 
 ## The execution graph
 
-`src/meal_agent/graph/orchestrator.py`
+`src/monica/graph/orchestrator.py`
 
 | Node | File | Does |
 |---|---|---|
@@ -102,7 +105,7 @@ each port should do.
 ## Layout
 
 ```
-src/meal_agent/
+src/monica/
   models/           Pydantic domain models
     quantity.py       units, conversion, refusal to guess
     recipe.py         Recipe + HouseholdModification + ResolvedRecipe
@@ -193,6 +196,6 @@ be in version control. It is gitignored, optional, and deep-merged over
 currently the store's street address. A fresh clone without it loads a valid
 profile with an empty address.
 
-`MEAL_AGENT_TELEGRAM_ALLOWED_CHAT_IDS` is a hard allowlist and defaults to empty,
+`MONICA_TELEGRAM_ALLOWED_CHAT_IDS` is a hard allowlist and defaults to empty,
 meaning the bot refuses everyone. This is deliberate: the bot is intended to
 eventually spend money.

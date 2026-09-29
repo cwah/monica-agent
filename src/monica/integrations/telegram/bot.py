@@ -45,7 +45,7 @@ def next_sunday(today: date | None = None) -> date:
     return today + timedelta(days=(6 - today.weekday()) % 7 or 7)
 
 
-class MealAgentBot:
+class MonicaBot:
     def __init__(
         self,
         *,
@@ -299,7 +299,7 @@ class TelegramApprover:
     interrupts. Actual delivery happens on the bot's event loop.
     """
 
-    def __init__(self, bot: MealAgentBot) -> None:
+    def __init__(self, bot: MonicaBot) -> None:
         self._bot = bot
         self.pending: list[tuple[MealPlan, GroceryList]] = []
 
