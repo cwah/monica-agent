@@ -185,6 +185,48 @@ process restarts, an in-memory checkpointer loses the run. Use
   household profile knows `feeding_style` and does nothing with it. Modelling
   this properly means a puree-batch concept alongside `CookSession`.
 
+## Wiring up Notion
+
+Notion is both the database and the editing UI. Setup is three steps, and the
+system runs at every stage in between — `monica.wire.build()` substitutes an
+in-memory stand-in for anything unconfigured and reports which half is real.
+
+**1. Create the integration.** At <https://www.notion.so/my-integrations>, make
+an internal integration and copy its secret into `.env` as `MONICA_NOTION_TOKEN`.
+
+**2. Share a parent page with it.** Pick (or make) the Notion page the databases
+should live under. Open it, then `···` → Connections → add your integration.
+Skipping this is the single most common failure: the API returns *"Could not find
+page"* for a page that plainly exists, because the integration cannot see it.
+Copy the page id from its URL — the 32-character string after the last `/` and
+before any `?`.
+
+**3. Create the databases and push the seed.**
+
+```bash
+.venv/bin/python scripts/bootstrap_notion.py <parent_page_id>   # prints db ids
+# paste the four ids into .env, then:
+.venv/bin/python scripts/push_seed.py --dry-run                 # preview
+.venv/bin/python scripts/push_seed.py                           # write
+```
+
+`bootstrap_notion.py` generates every select option from the enums in
+`models/enums.py`, so the Notion schema cannot drift from the code — adding a
+`Protein` and re-running adds the option. It skips databases that already exist,
+so it is safe to re-run.
+
+`push_seed.py` matches recipes on `Slug`, so re-running updates rather than
+duplicates, and an existing recipe's Household Modifications callout is carried
+forward untouched. Household config is deliberately *not* pushed: dietary rules
+stay in `household.yaml` under version control, where a change is reviewable in a
+diff.
+
+```python
+from monica.wire import build
+orch, report = build()
+print(report)   # notion: live | household: seed yaml | calendar: stub | approval: stub
+```
+
 ## Configuration
 
 Copy `.env.example` to `.env`. Everything is read through
