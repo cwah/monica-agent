@@ -225,10 +225,44 @@ class NotionPantryRepository(_DataSourceBacked):
 
 
 class NotionPlanRepository:
+    """Plans and grocery lists, keyed by week.
+
+    Both writes are idempotent: a week has exactly one plan page and one set of
+    grocery rows, however many times it is planned. Without that, every replan -
+    and every run during development - leaves another copy behind, and the
+    database stops being a source of truth.
+    """
+
     def __init__(self, client, plans_db: str, grocery_db: str) -> None:
         self._client = client
         self._plans = _DataSourceBacked(client, plans_db)
         self._grocery = _DataSourceBacked(client, grocery_db)
+
+    def _rows_for_week(self, source: "_DataSourceBacked", week_start: date) -> list[dict]:
+        """Every row tagged with this week. Pages through; there can be many."""
+        rows: list[dict] = []
+        cursor = None
+        while True:
+            payload = {
+                "data_source_id": source._ds,
+                "filter": {"property": "Week Start", "date": {"equals": week_start.isoformat()}},
+                "page_size": 100,
+            }
+            if cursor:
+                payload["start_cursor"] = cursor
+            response = self._client.data_sources.query(**payload)
+            rows.extend(response.get("results", []))
+            if not response.get("has_more"):
+                return rows
+            cursor = response.get("next_cursor")
+
+    def _archive(self, pages: list[dict]) -> int:
+        for page in pages:
+            try:
+                self._client.pages.update(page_id=page["id"], archived=True)
+            except Exception:  # noqa: BLE001 - a stuck row must not block the write
+                log.exception("could not archive %s", page.get("id"))
+        return len(pages)
 
     def save_plan(self, plan: MealPlan) -> MealPlan:
         properties = {
@@ -238,9 +272,19 @@ class NotionPlanRepository:
             "Revision": {"number": plan.revision},
             "Rationale": {"rich_text": mappers.rich_text(plan.rationale[:2000])},
         }
-        if plan.notion_page_id:
-            self._client.pages.update(page_id=plan.notion_page_id, properties=properties)
-            return plan
+        page_id = plan.notion_page_id
+        if page_id is None:
+            # Re-planning a week must land on the same page rather than adding
+            # another. The in-memory plan has no page id, so match on the week.
+            existing = self._rows_for_week(self._plans, plan.week_start)
+            if existing:
+                page_id = existing[0]["id"]
+                self._archive(existing[1:])  # tidy any earlier duplicates
+
+        if page_id:
+            self._client.pages.update(page_id=page_id, properties=properties)
+            self._replace_plan_blocks(page_id, plan)
+            return plan.model_copy(update={"notion_page_id": page_id})
 
         page = self._client.pages.create(
             parent=self._plans._parent,
@@ -248,6 +292,16 @@ class NotionPlanRepository:
             children=self._plan_blocks(plan),
         )
         return plan.model_copy(update={"notion_page_id": page["id"]})
+
+    def _replace_plan_blocks(self, page_id: str, plan: MealPlan) -> None:
+        """Swap the day list. Properties update in place; blocks do not."""
+        for block in self._client.blocks.children.list(block_id=page_id).get("results", []):
+            if block.get("type") == "bulleted_list_item":
+                try:
+                    self._client.blocks.delete(block_id=block["id"])
+                except Exception:  # noqa: BLE001
+                    log.exception("could not delete block %s", block.get("id"))
+        self._client.blocks.children.append(block_id=page_id, children=self._plan_blocks(plan))
 
     def _plan_blocks(self, plan: MealPlan) -> list[dict]:
         rows = []
@@ -267,11 +321,22 @@ class NotionPlanRepository:
         return rows
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList:
+        """Replace this week's rows wholesale.
+
+        A grocery list is regenerated as a unit, so reconciling row by row would
+        be more code and more ways to be wrong than archiving and rewriting.
+        """
+        stale = self._rows_for_week(self._grocery, grocery.week_start)
+        if stale:
+            log.info("replacing %d grocery rows for %s", len(stale), grocery.week_start)
+            self._archive(stale)
+
         for order in grocery.orders:
             for line in order.lines:
                 self._client.pages.create(
                     parent=self._grocery._parent,
                     properties={
+                        "Week Start": {"date": {"start": grocery.week_start.isoformat()}},
                         "Name": {"title": mappers.rich_text(line.name)},
                         "Quantity": {"rich_text": mappers.rich_text(line.quantity.humanized())},
                         "Category": {"select": {"name": line.category.value}},

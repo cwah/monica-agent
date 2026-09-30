@@ -91,6 +91,7 @@ SCHEMAS: dict[str, dict] = {
     },
     "Grocery List": {
         "Name": {"title": {}},
+        "Week Start": {"date": {}},
         "Quantity": {"rich_text": {}},
         "Category": {"select": opts(GroceryCategory)},
         "Order": {"number": {}},
