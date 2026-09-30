@@ -63,3 +63,37 @@ def test_interrupt_survives_a_new_orchestrator():
 
     resumed = second.resume(WEEK, ApprovalDecision(approved=True, decided_at=WEEK))
     assert resumed["plan"].status.value == "approved"
+
+
+def test_cadence_rule_can_fire_across_weeks():
+    """The coconut fortnight limit was inert: the guardrail never passed history.
+
+    A cadence rule whose window is 14 days can only work if the check can see
+    cooks from previous weeks.
+    """
+    from datetime import timedelta
+
+    from monica.models import CookSession, Ingredient, MealPlan, Quantity, Recipe, Unit
+    from monica.rules import dietary
+    from monica.seed import loader
+
+    household = loader.load_household()
+    coconut = Recipe(
+        id="coco",
+        title="Coconut Curry",
+        servings=4,
+        ingredients=[
+            Ingredient(raw_text="1 can coconut milk", name="coconut milk",
+                       quantity=Quantity.of(1, Unit.CAN))
+        ],
+    )
+    plan = MealPlan(week_start=WEEK, cook_sessions=[CookSession(day=WEEK, recipe_id="coco")])
+
+    without = dietary.evaluate(plan, {"coco": coconut}, household)
+    assert not [v for v in without if v.rule_id == "coconut_fat_cadence"]
+
+    history = [(WEEK - timedelta(days=7), "coco")]
+    with_history = dietary.evaluate(plan, {"coco": coconut}, household, history)
+    assert [v for v in with_history if v.rule_id == "coconut_fat_cadence"], (
+        "two coconut cooks inside 14 days should trip the cadence rule"
+    )

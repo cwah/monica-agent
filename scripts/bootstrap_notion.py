@@ -88,6 +88,8 @@ SCHEMAS: dict[str, dict] = {
         "Status": {"select": opts(PlanStatus)},
         "Revision": {"number": {}},
         "Rationale": {"rich_text": {}},
+        "Recipe Ids": {"rich_text": {}},
+        "Cook Days": {"rich_text": {}},
     },
     "Grocery List": {
         "Name": {"title": {}},

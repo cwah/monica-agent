@@ -20,7 +20,11 @@ def guardrail(state: PlanningState) -> dict:
     plan = state["plan"]
     recipes: dict[str, Recipe] = {r.id: r for r in state.get("candidate_recipes", [])}
 
-    violations = dietary.evaluate(plan, recipes, state["household"])
+    # Cadence rules look back past this week, so history is not optional:
+    # without it the coconut fortnight limit could only ever catch two
+    # coconut cooks in the same week.
+    history = state.get("cook_history", [])
+    violations = dietary.evaluate(plan, recipes, state["household"], history)
     plan.violations = violations
     blocking = [v for v in violations if v.blocking]
     plan.status = PlanStatus.GUARDRAIL_FAILED if blocking else PlanStatus.DRAFT

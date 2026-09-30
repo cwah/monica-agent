@@ -219,3 +219,54 @@ def test_plan_is_independent_of_recipe_order():
         random.Random(seed_value).shuffle(shuffled)
         got = make_orchestrator(recipes=shuffled).plan_week(WEEK)["plan"].recipe_ids
         assert got == baseline, f"order {seed_value} changed the plan: {got} != {baseline}"
+
+
+def test_consecutive_weeks_do_not_repeat_the_same_plan():
+    """Without a recency penalty the planner proposed an identical week forever.
+
+    Found by scripts/evaluate.py: eight consecutive weeks produced the same
+    three recipes, because nothing read what had already been cooked.
+    """
+    from monica.integrations.memory import InMemoryPlanRepository
+
+    store = InMemoryPlanRepository()
+    weeks = []
+    for i in range(4):
+        orch = Orchestrator(
+            households=InMemoryHouseholdRepository(),
+            recipes=InMemoryRecipeRepository(),
+            pantry=InMemoryPantryRepository(),
+            calendar=StaticCalendar(),
+            approver=RecordingApprover(),
+            plans=store,
+        )
+        weeks.append(orch.plan_week(WEEK + timedelta(days=7 * i))["plan"].recipe_ids)
+
+    assert weeks[0] != weeks[1], "week 2 repeated week 1 exactly"
+    distinct = {rid for w in weeks for rid in w}
+    assert len(distinct) > 3, f"only {len(distinct)} recipes used across 4 weeks"
+
+
+def test_cook_history_reaches_the_planner():
+    from monica.integrations.memory import InMemoryPlanRepository
+
+    store = InMemoryPlanRepository()
+    first = Orchestrator(
+        households=InMemoryHouseholdRepository(),
+        recipes=InMemoryRecipeRepository(),
+        pantry=InMemoryPantryRepository(),
+        calendar=StaticCalendar(),
+        approver=RecordingApprover(),
+        plans=store,
+    ).plan_week(WEEK)
+    assert first["cook_history"] == []
+
+    second = Orchestrator(
+        households=InMemoryHouseholdRepository(),
+        recipes=InMemoryRecipeRepository(),
+        pantry=InMemoryPantryRepository(),
+        calendar=StaticCalendar(),
+        approver=RecordingApprover(),
+        plans=store,
+    ).plan_week(WEEK + timedelta(days=7))
+    assert second["cook_history"], "second week saw no history from the first"

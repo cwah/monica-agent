@@ -7,7 +7,7 @@ Notion or Telegram adapter.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 from ..models import (
     BusySlot,
@@ -64,13 +64,23 @@ class InMemoryHouseholdRepository:
 
 
 class InMemoryPlanRepository:
-    def __init__(self) -> None:
-        self.plans: list[MealPlan] = []
+    def __init__(self, plans: list[MealPlan] | None = None) -> None:
+        self.plans: list[MealPlan] = list(plans or [])
         self.lists: list[GroceryList] = []
 
     def save_plan(self, plan: MealPlan) -> MealPlan:
+        self.plans = [p for p in self.plans if p.week_start != plan.week_start]
         self.plans.append(plan)
         return plan
+
+    def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
+        earliest = before - timedelta(days=days)
+        return [
+            (session.day, session.recipe_id)
+            for plan in self.plans
+            for session in plan.cook_sessions
+            if earliest <= session.day < before
+        ]
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList:
         self.lists.append(grocery)

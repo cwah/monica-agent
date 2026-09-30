@@ -64,6 +64,9 @@ class PlanningState(TypedDict, total=False):
     busy_slots: list[BusySlot]
     day_loads: list[DayLoad]
     candidate_recipes: list[Recipe]
+    #: (cook_date, recipe_id) from previous weeks. Drives the recency
+    #: penalty and gives cadence rules a window wider than this week.
+    cook_history: list[tuple[date, str]]
 
     # -- planner ---------------------------------------------------------
     plan: MealPlan

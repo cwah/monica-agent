@@ -65,6 +65,26 @@ W_CUISINE_REPEAT = -1.5
 W_USER_RATING = 1.0
 W_RECENTLY_COOKED = -2.0
 W_COMPLETE_MEAL = 1.5
+#: Cooked within the last few weeks. Without this the planner proposes the same
+#: week forever whenever the eligible pool is small - which it usually is.
+W_COOKED_RECENTLY = -7.0
+RECENCY_DECAY_DAYS = 28
+
+
+def _recency_penalty(recipe: Recipe, day: date, history: list[tuple[date, str]]) -> float:
+    """Linear decay from the most recent cook of this recipe.
+
+    Cooked yesterday is a strong negative; a month ago is none. Only the most
+    recent occurrence counts - cooking something twice last month should not
+    bury it forever.
+    """
+    days = [(day - when).days for when, rid in history if rid == recipe.id and when <= day]
+    if not days:
+        return 0.0
+    freshest = min(days)
+    if freshest >= RECENCY_DECAY_DAYS:
+        return 0.0
+    return W_COOKED_RECENTLY * (1 - freshest / RECENCY_DECAY_DAYS)
 
 
 def _score(
@@ -73,6 +93,7 @@ def _score(
     load: DayLoad,
     household: HouseholdProfile,
     already_chosen: list[Recipe],
+    history: list[tuple[date, str]] | None = None,
 ) -> ScoreCard:
     card = ScoreCard(recipe_id=recipe.id, day=day)
 
@@ -112,6 +133,10 @@ def _score(
 
     if household.require_complete_meal and _is_complete_meal(recipe):
         card.terms["complete_meal"] = W_COMPLETE_MEAL
+
+    penalty = _recency_penalty(recipe, day, history or [])
+    if penalty:
+        card.terms["cooked_recently"] = penalty
 
     return card
 
@@ -180,6 +205,7 @@ def build_planner_node(llm: LLMPort | None = None):
         loads: list[DayLoad] = state.get("day_loads", [])
         excluded = set(state.get("excluded_recipe_ids", []))
         candidates = [r for r in candidates if r.id not in excluded]
+        history: list = list(state.get("cook_history", []))
 
         cook_days = _choose_cook_days(state["week_start"], loads, household.cooks_per_week)
         load_by_day = {load.day: load for load in loads}
@@ -194,7 +220,7 @@ def build_planner_node(llm: LLMPort | None = None):
             if not pool:
                 break
 
-            cards = [_score(r, day, load, household, chosen) for r in pool]
+            cards = [_score(r, day, load, household, chosen, history) for r in pool]
             best_index = min(range(len(cards)), key=lambda i: _rank(cards[i], pool[i]))
             best_recipe, best_card = pool[best_index], cards[best_index]
 
