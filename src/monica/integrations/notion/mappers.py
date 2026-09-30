@@ -98,6 +98,8 @@ class RecipeMapper:
             "Source Stars": {"number": float(recipe.source_rating.stars or 0) or None},
             "Source Reviews": {"number": recipe.source_rating.review_count},
             "Tags": {"multi_select": [{"name": t} for t in recipe.tags]},
+            # Short free text; the 2000-char rich_text cap is not a concern here.
+            "Baby Notes": {"rich_text": rich_text(recipe.baby_notes)},
         }
 
     @staticmethod
@@ -130,6 +132,7 @@ class RecipeMapper:
                 review_count=_opt_int(read_number(props.get("Source Reviews"))),
             ),
             tags=read_multi_select(props.get("Tags")),
+            baby_notes=read_rich_text(props.get("Baby Notes")) or None,
             ingredients=ingredients,
             modifications=mods,
             notion_page_id=page["id"],

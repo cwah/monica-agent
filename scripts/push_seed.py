@@ -23,7 +23,10 @@ from notion_client import Client  # noqa: E402
 
 from monica.config import settings  # noqa: E402
 from monica.integrations.notion import mappers  # noqa: E402
-from monica.integrations.notion.repository import NotionRecipeRepository  # noqa: E402
+from monica.integrations.notion.repository import (  # noqa: E402
+    NotionRecipeRepository,
+    resolve_data_source,
+)
 from monica.seed import loader  # noqa: E402
 
 DRY = "--dry-run" in sys.argv
@@ -31,8 +34,10 @@ DRY = "--dry-run" in sys.argv
 
 def pantry_rows(client: Client, db: str, snapshot) -> int:
     """Write staples and on-hand items as rows in the Pantry database."""
+    ds = resolve_data_source(client, db)
+    parent = {"type": "data_source_id", "data_source_id": ds}
     existing = set()
-    for page in client.databases.query(database_id=db, page_size=100).get("results", []):
+    for page in client.data_sources.query(data_source_id=ds, page_size=100).get("results", []):
         existing.add(mappers.read_rich_text(page["properties"].get("Name")))
 
     written = 0
@@ -54,7 +59,7 @@ def pantry_rows(client: Client, db: str, snapshot) -> int:
         if staple.last_purchased:
             props["Last Purchased"] = {"date": {"start": staple.last_purchased.isoformat()}}
         if not DRY:
-            client.pages.create(parent={"database_id": db}, properties=props)
+            client.pages.create(parent=parent, properties=props)
         print(f"  + {staple.name}  (every {staple.cadence_days}d)")
         written += 1
 
@@ -72,7 +77,7 @@ def pantry_rows(client: Client, db: str, snapshot) -> int:
             props["Quantity"] = {"number": float(item.quantity.amount)}
             props["Unit"] = {"select": {"name": item.quantity.unit.value}}
         if not DRY:
-            client.pages.create(parent={"database_id": db}, properties=props)
+            client.pages.create(parent=parent, properties=props)
         print(f"  + {item.name}" + ("  (assumed on hand)" if item.is_staple else ""))
         written += 1
     return written

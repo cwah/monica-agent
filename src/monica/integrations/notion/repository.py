@@ -8,6 +8,12 @@ Notion is both the database and the UI here, which drives two rules:
 2. **Validate on read.** Anything a human can edit in a Notion UI will
    eventually be edited into a shape the code did not expect. Rows that fail
    validation are skipped and reported rather than crashing a planning run.
+
+A wrinkle from the 2025-09 Notion API: a *database* is now a container for one
+or more *data sources*, and it is the data source that holds the schema and
+answers queries. Pages are created with a `data_source_id` parent, not a
+`database_id`. Config still stores database ids because that is what a URL gives
+you, so each repository resolves its data source once on first use.
 """
 
 from __future__ import annotations
@@ -31,10 +37,38 @@ from . import mappers
 log = logging.getLogger(__name__)
 
 
-class NotionRecipeRepository:
+def resolve_data_source(client, database_id: str) -> str:
+    """The id of a database's first data source.
+
+    Monica creates single-source databases, so "first" is unambiguous. A
+    database a human has since split would need explicit selection.
+    """
+    sources = client.databases.retrieve(database_id=database_id).get("data_sources") or []
+    if not sources:
+        raise RuntimeError(f"database {database_id} has no data source")
+    return sources[0]["id"]
+
+
+class _DataSourceBacked:
+    """Resolves database id -> data source id once, lazily."""
+
     def __init__(self, client, database_id: str) -> None:
         self._client = client
         self._db = database_id
+        self.__ds: str | None = None
+
+    @property
+    def _ds(self) -> str:
+        if self.__ds is None:
+            self.__ds = resolve_data_source(self._client, self._db)
+        return self.__ds
+
+    @property
+    def _parent(self) -> dict:
+        return {"type": "data_source_id", "data_source_id": self._ds}
+
+
+class NotionRecipeRepository(_DataSourceBacked):
 
     # -- read ------------------------------------------------------------
 
@@ -42,10 +76,10 @@ class NotionRecipeRepository:
         recipes: list[Recipe] = []
         cursor = None
         while True:
-            payload = {"database_id": self._db, "page_size": 100}
+            payload = {"data_source_id": self._ds, "page_size": 100}
             if cursor:
                 payload["start_cursor"] = cursor
-            response = self._client.databases.query(**payload)
+            response = self._client.data_sources.query(**payload)
 
             for page in response["results"]:
                 try:
@@ -59,8 +93,8 @@ class NotionRecipeRepository:
         return recipes
 
     def get_recipe(self, recipe_id: str) -> Recipe | None:
-        response = self._client.databases.query(
-            database_id=self._db,
+        response = self._client.data_sources.query(
+            data_source_id=self._ds,
             filter={"property": "Slug", "rich_text": {"equals": recipe_id}},
             page_size=1,
         )
@@ -108,7 +142,7 @@ class NotionRecipeRepository:
         children = mappers.ingredients_to_blocks(recipe)
         children.append(mappers.modifications_callout(recipe.modifications))
         page = self._client.pages.create(
-            parent={"database_id": self._db},
+            parent=self._parent,
             properties=properties,
             children=children,
             **(
@@ -134,13 +168,9 @@ class NotionRecipeRepository:
         )
 
 
-class NotionPantryRepository:
-    def __init__(self, client, database_id: str) -> None:
-        self._client = client
-        self._db = database_id
-
+class NotionPantryRepository(_DataSourceBacked):
     def snapshot(self, on: date) -> PantrySnapshot:
-        response = self._client.databases.query(database_id=self._db, page_size=100)
+        response = self._client.data_sources.query(data_source_id=self._ds, page_size=100)
         items: list[PantryItem] = []
         staples: list[StapleRule] = []
 
@@ -182,8 +212,8 @@ class NotionPantryRepository:
         return PantrySnapshot(captured_at=on, items=items, staples=staples)
 
     def mark_purchased(self, staple_name: str, on: date) -> None:
-        response = self._client.databases.query(
-            database_id=self._db,
+        response = self._client.data_sources.query(
+            data_source_id=self._ds,
             filter={"property": "Name", "title": {"equals": staple_name}},
             page_size=1,
         )
@@ -197,8 +227,8 @@ class NotionPantryRepository:
 class NotionPlanRepository:
     def __init__(self, client, plans_db: str, grocery_db: str) -> None:
         self._client = client
-        self._plans_db = plans_db
-        self._grocery_db = grocery_db
+        self._plans = _DataSourceBacked(client, plans_db)
+        self._grocery = _DataSourceBacked(client, grocery_db)
 
     def save_plan(self, plan: MealPlan) -> MealPlan:
         properties = {
@@ -213,7 +243,7 @@ class NotionPlanRepository:
             return plan
 
         page = self._client.pages.create(
-            parent={"database_id": self._plans_db},
+            parent=self._plans._parent,
             properties=properties,
             children=self._plan_blocks(plan),
         )
@@ -240,7 +270,7 @@ class NotionPlanRepository:
         for order in grocery.orders:
             for line in order.lines:
                 self._client.pages.create(
-                    parent={"database_id": self._grocery_db},
+                    parent=self._grocery._parent,
                     properties={
                         "Name": {"title": mappers.rich_text(line.name)},
                         "Quantity": {"rich_text": mappers.rich_text(line.quantity.humanized())},

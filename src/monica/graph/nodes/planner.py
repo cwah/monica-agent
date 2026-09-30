@@ -116,6 +116,18 @@ def _score(
     return card
 
 
+def _rank(card: ScoreCard, recipe: Recipe) -> tuple:
+    """Total ordering over candidates. Lower sorts first.
+
+    Score alone is not a total order - ties are common, and `max()` would then
+    resolve them by whatever order the repository happened to return, so the
+    same library planned from YAML and from Notion could produce different
+    weeks. Ties break toward the quicker cook, then by id so the outcome is
+    reproducible regardless of source.
+    """
+    return (-card.total, recipe.active_minutes or 10_000, recipe.id)
+
+
 def _is_complete_meal(recipe: Recipe) -> bool:
     """Protein + vegetable + carbohydrate in one dish.
 
@@ -183,7 +195,7 @@ def build_planner_node(llm: LLMPort | None = None):
                 break
 
             cards = [_score(r, day, load, household, chosen) for r in pool]
-            best_index = max(range(len(cards)), key=lambda i: cards[i].total)
+            best_index = min(range(len(cards)), key=lambda i: _rank(cards[i], pool[i]))
             best_recipe, best_card = pool[best_index], cards[best_index]
 
             covers = [day] + [
