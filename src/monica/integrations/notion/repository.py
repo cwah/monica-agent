@@ -19,7 +19,7 @@ you, so each repository resolves its data source once on first use.
 from __future__ import annotations
 
 import logging
-from datetime import date
+from datetime import date, timedelta
 
 from ...models import (
     GroceryList,
@@ -271,6 +271,14 @@ class NotionPlanRepository:
             "Status": {"select": {"name": plan.status.value}},
             "Revision": {"number": plan.revision},
             "Rationale": {"rich_text": mappers.rich_text(plan.rationale[:2000])},
+            # Denormalised so history can be read back without parsing page
+            # blocks - the planner needs it on every run.
+            "Recipe Ids": {"rich_text": mappers.rich_text(",".join(plan.recipe_ids))},
+            "Cook Days": {
+                "rich_text": mappers.rich_text(
+                    ",".join(s.day.isoformat() for s in plan.cook_sessions)
+                )
+            },
         }
         page_id = plan.notion_page_id
         if page_id is None:
@@ -319,6 +327,32 @@ class NotionPlanRepository:
                 }
             )
         return rows
+
+    def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
+        earliest = before - timedelta(days=days)
+        response = self._client.data_sources.query(
+            data_source_id=self._plans._ds,
+            filter={
+                "and": [
+                    {"property": "Week Start", "date": {"on_or_after": earliest.isoformat()}},
+                    {"property": "Week Start", "date": {"before": before.isoformat()}},
+                ]
+            },
+            page_size=100,
+        )
+        out: list[tuple[date, str]] = []
+        for page in response.get("results", []):
+            props = page.get("properties", {})
+            ids = [i for i in mappers.read_rich_text(props.get("Recipe Ids")).split(",") if i]
+            days_raw = [d for d in mappers.read_rich_text(props.get("Cook Days")).split(",") if d]
+            for i, recipe_id in enumerate(ids):
+                try:
+                    when = date.fromisoformat(days_raw[i]) if i < len(days_raw) else None
+                except ValueError:
+                    when = None
+                if when and earliest <= when < before:
+                    out.append((when, recipe_id))
+        return out
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList:
         """Replace this week's rows wholesale.

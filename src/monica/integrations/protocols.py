@@ -58,6 +58,15 @@ class PlanRepository(Protocol):
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList: ...
 
+    def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
+        """(cook_date, recipe_id) for the `days` before `before`.
+
+        Needed by two things that were silently inert without it: the recency
+        penalty that stops the planner proposing the same week forever, and the
+        cadence rules, whose window extends past the week being planned.
+        """
+        ...
+
 
 @runtime_checkable
 class CalendarPort(Protocol):

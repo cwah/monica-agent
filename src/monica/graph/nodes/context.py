@@ -10,12 +10,20 @@ in the trace.
 
 from __future__ import annotations
 
+import logging
 from collections import defaultdict
 from datetime import timedelta
 
 from ...models import DayLoad, Protein, Recipe, Season
-from ...integrations.protocols import CalendarPort, PantryRepository, RecipeRepository
+from ...integrations.protocols import (
+    CalendarPort,
+    PantryRepository,
+    PlanRepository,
+    RecipeRepository,
+)
 from ..state import PlanningState, TraceEvent
+
+log = logging.getLogger(__name__)
 
 
 def _day_loads(state: PlanningState, slots) -> list[DayLoad]:
@@ -70,10 +78,17 @@ def _is_eligible(recipe: Recipe, state: PlanningState) -> tuple[bool, str]:
     return True, ""
 
 
+#: How far back to look for previously cooked meals. Wide enough to cover the
+#: longest cadence rule (coconut, 14 days) with room for the recency penalty to
+#: decay.
+HISTORY_DAYS = 35
+
+
 def build_context_node(
     recipes: RecipeRepository,
     pantry: PantryRepository,
     calendar: CalendarPort,
+    plans: PlanRepository | None = None,
 ):
     """Factory so the node closes over its adapters instead of importing them."""
 
@@ -83,6 +98,13 @@ def build_context_node(
 
         snapshot = pantry.snapshot(week_start)
         slots = calendar.busy_slots(week_start, week_end)
+
+        history: list = []
+        if plans is not None:
+            try:
+                history = plans.recent_cooks(week_start, HISTORY_DAYS)
+            except Exception:  # noqa: BLE001 - history is an optimisation, not a gate
+                log.exception("could not read cook history; planning without it")
         loads = _day_loads(state, slots)
 
         all_recipes = recipes.list_recipes()
@@ -96,6 +118,7 @@ def build_context_node(
 
         return {
             "pantry": snapshot,
+            "cook_history": history,
             "busy_slots": slots,
             "day_loads": loads,
             "candidate_recipes": eligible,
@@ -104,7 +127,8 @@ def build_context_node(
                     node="context_retriever",
                     summary=(
                         f"{len(eligible)}/{len(all_recipes)} recipes eligible; "
-                        f"{len(snapshot.items)} pantry items; {len(busy_days)} busy days"
+                        f"{len(snapshot.items)} pantry items; {len(busy_days)} busy days; "
+                        f"{len(history)} recent cooks"
                     ),
                     detail={"rejected": rejected, "busy_days": busy_days},
                 )

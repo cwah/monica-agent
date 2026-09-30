@@ -75,7 +75,7 @@ def build_graph(
     """
     graph = StateGraph(PlanningState)
 
-    graph.add_node("context_retriever", build_context_node(recipes, pantry, calendar))
+    graph.add_node("context_retriever", build_context_node(recipes, pantry, calendar, plans))
     graph.add_node("meal_planner", build_planner_node(llm))
     graph.add_node("guardrail", guardrail)
     graph.add_node("prepare_revision", prepare_revision)
