@@ -9,6 +9,11 @@ select *options* have to match `integrations/notion/mappers.py` exactly, and the
 options here are generated from the enums themselves - so a new Protein or
 Vessel can never silently miss its Notion option.
 
+Note on the 2025-09 API: `databases.create` ignores a `properties` argument
+without erroring - the schema belongs to the database's *data source*. So this
+creates the database, then applies the schema with `data_sources.update`, and
+verifies the property count afterwards rather than trusting the call.
+
 Prerequisites:
   1. Create an internal integration at https://www.notion.so/my-integrations
   2. Put its secret in .env as MONICA_NOTION_TOKEN (never paste it in chat)
@@ -64,6 +69,7 @@ SCHEMAS: dict[str, dict] = {
         "Source Stars": {"number": {}},
         "Source Reviews": {"number": {}},
         "Tags": {"multi_select": {"options": []}},
+        "Baby Notes": {"rich_text": {}},
     },
     "Pantry": {
         "Name": {"title": {}},
@@ -117,6 +123,23 @@ def existing(client: Client, parent: str) -> dict[str, str]:
     return found
 
 
+def apply_schema(client: Client, database_id: str, props: dict) -> int:
+    """Put the schema on the database's data source, then read back the count.
+
+    `initial_data_source` on create should suffice, but older API versions drop
+    it silently, so this reconciles and returns what actually landed.
+    """
+    sources = client.databases.retrieve(database_id=database_id).get("data_sources") or []
+    if not sources:
+        return 0
+    ds = sources[0]["id"]
+    current = client.data_sources.retrieve(data_source_id=ds).get("properties") or {}
+    missing = {k: v for k, v in props.items() if k not in current}
+    if missing:
+        client.data_sources.update(data_source_id=ds, properties=missing)
+    return len(client.data_sources.retrieve(data_source_id=ds).get("properties") or {})
+
+
 def main() -> int:
     if not settings.notion_token:
         print("MONICA_NOTION_TOKEN is not set. Put it in .env first.", file=sys.stderr)
@@ -154,16 +177,19 @@ def main() -> int:
     for name, props in SCHEMAS.items():
         if name in already:
             results[name] = already[name]
-            print(f"  = {name:<14} already exists  {already[name]}")
+            applied = apply_schema(client, already[name], props)
+            print(f"  = {name:<14} already exists  {already[name]}  ({applied} properties)")
             continue
         db = client.databases.create(
             parent={"type": "page_id", "page_id": parent},
             title=[{"type": "text", "text": {"content": name}}],
             icon={"type": "emoji", "emoji": ICON[name]},
-            properties=props,
+            initial_data_source={"properties": props},
         )
         results[name] = db["id"]
-        print(f"  + {name:<14} created         {db['id']}  ({len(props)} properties)")
+        applied = apply_schema(client, db["id"], props)
+        flag = "" if applied >= len(props) else f"  !! only {applied} applied"
+        print(f"  + {name:<14} created         {db['id']}  ({applied} properties){flag}")
 
     print("\nAdd these to .env:\n")
     for name, db_id in results.items():

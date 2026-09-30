@@ -199,3 +199,23 @@ def test_state_survives_a_checkpoint_round_trip():
     snapshot = orch.state(WEEK)
     assert snapshot.values["plan"].week_start == WEEK
     assert len(snapshot.values["candidate_recipes"]) > 0
+
+
+def test_plan_is_independent_of_recipe_order():
+    """Scores tie often; the winner must not depend on repository iteration order.
+
+    Regression: planning the same library from YAML and from Notion produced
+    different weeks, because `max()` resolved a tie by whichever recipe the
+    source happened to return first.
+    """
+    import random
+
+    from monica.seed import loader
+
+    baseline = make_orchestrator().plan_week(WEEK)["plan"].recipe_ids
+
+    for seed_value in (1, 7, 42):
+        shuffled = loader.load_recipes()
+        random.Random(seed_value).shuffle(shuffled)
+        got = make_orchestrator(recipes=shuffled).plan_week(WEEK)["plan"].recipe_ids
+        assert got == baseline, f"order {seed_value} changed the plan: {got} != {baseline}"
