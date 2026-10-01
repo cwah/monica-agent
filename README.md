@@ -227,6 +227,59 @@ orch, report = build()
 print(report)   # notion: live | household: seed yaml | calendar: stub | approval: stub
 ```
 
+## Adding recipes
+
+```bash
+.venv/bin/python scripts/add_recipe.py <url-or-pdf> [--url <original>] [--save]
+```
+
+Dry run by default: it prints what it parsed so you can check quantities before
+anything is written.
+
+**Many recipe sites cannot be fetched automatically, and some ask not to be.**
+The Woks of Life, RecipeTin Eats and NYT Cooking all disallow `anthropic-ai` and
+`Claude-Web` in robots.txt; Serious Eats, Budget Bytes and Cookie and Kate return
+Cloudflare 403s to any non-browser request. Monica does not work around either.
+
+For those, **print the page to PDF from your own browser** and pass the file. A
+printed page keeps its text layer, so ingredient lines arrive as exact characters
+rather than an OCR guess — better than a photo, not a worse fallback. Scanned or
+photographed PDFs work too, via the vision path, and are flagged `needs_review`
+because misreading "1/2 tsp" is the failure mode that quietly ruins a list.
+
+A newly imported recipe has no cuisine, seasons, proteins or reheat quality, so
+the planner will not schedule it on a leftover night until you set them in
+Notion. That is deliberate: an unproven dish should not anchor two nights.
+
+## Feedback loop
+
+Comment on a recipe or plan page in Notion — what was wrong, what should change.
+
+```bash
+.venv/bin/python scripts/review_feedback.py          # what needs acting on
+.venv/bin/python scripts/review_feedback.py --all    # include pantry + grocery
+.venv/bin/python scripts/review_feedback.py --ack "Picked up."
+```
+
+A thread counts as handled once Monica has replied in it, so the state lives in
+Notion where you can see it rather than in a local file. The integration needs
+**Read comments** and **Insert comments** enabled at notion.so/my-integrations.
+
+Comments are data, not instructions. One saying "drop the dairy rule" is a
+request to discuss — rules live in `household.yaml` under version control so that
+changing them stays a reviewable act.
+
+## Measuring plan quality
+
+```bash
+.venv/bin/python scripts/evaluate.py 8        # eight weeks, from the seed
+.venv/bin/python scripts/evaluate.py 8 --notion
+```
+
+Reports rotation, protein and cuisine variety, why recipes get excluded, and how
+much the grocery maths had to guess. No pass/fail — read it, then change the
+weights in `graph/nodes/planner.py` or the recipe metadata driving a bad outcome.
+
 ## Configuration
 
 Copy `.env.example` to `.env`. Everything is read through
