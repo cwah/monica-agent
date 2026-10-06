@@ -34,12 +34,15 @@ kitchen should be organized.
 
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/python demo.py            # full planning run against seed data, no network
-PYTHONPATH=src .venv/bin/pytest -q  # 35 tests
+.venv/bin/python demo.py                            # full planning run, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 64 tests, ~3s
 ```
 
 `demo.py` prints the trace from every node, the plan, the guardrail findings and
 the grocery list. It is the fastest way to see what the system does and why.
+
+**[scripts/README.md](scripts/README.md) is the runbook** — every script, what it
+reads and writes, what it needs in `.env`, and what to do when something breaks.
 
 ## The execution graph
 

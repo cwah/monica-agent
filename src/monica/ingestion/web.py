@@ -64,9 +64,9 @@ def _guess_vessel(text: str) -> Vessel:
     lowered = text.lower()
     if "sheet pan" in lowered or "sheet-pan" in lowered:
         return Vessel.SHEET_PAN
-    if "one pot" in lowered or "one-pot" in lowered or "dutch oven" in lowered:
+    if any(t in lowered for t in ("one pot", "one-pot", "dutch oven", "clay pot", "braise")):
         return Vessel.ONE_POT
-    if "skillet" in lowered or "one pan" in lowered:
+    if "skillet" in lowered or "one pan" in lowered or "wok" in lowered:
         return Vessel.SKILLET
     if "air fryer" in lowered:
         return Vessel.AIR_FRYER
