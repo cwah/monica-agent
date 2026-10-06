@@ -1,0 +1,176 @@
+# Running Monica
+
+Every command assumes the repo root as the working directory and the project
+venv. Scripts read `.env` through `monica.config.settings`.
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e ".[dev]"
+```
+
+## What each script needs
+
+| Script | Reads | Writes | Needs |
+|---|---|---|---|
+| `demo.py` | seed YAML | nothing | — |
+| `evaluate.py` | seed YAML or Notion | nothing | `--notion` needs the Notion keys |
+| `bootstrap_notion.py` | — | creates 4 databases | Notion token + a shared page |
+| `push_seed.py` | seed YAML | Recipes + Pantry rows | Notion token + db ids |
+| `add_recipe.py` | a PDF or URL | Recipes row, with `--save` | Anthropic key; Notion to save |
+| `review_feedback.py` | Notion comments | replies, with `--ack` | Notion token + comment permissions |
+
+`.env` keys:
+
+| Key | Needed for |
+|---|---|
+| `MONICA_NOTION_TOKEN` | anything touching Notion |
+| `MONICA_NOTION_RECIPES_DB` / `_PANTRY_DB` / `_PLANS_DB` / `_GROCERY_DB` | printed by `bootstrap_notion.py` |
+| `MONICA_ANTHROPIC_API_KEY` | parsing recipes from PDFs and URLs |
+| `MONICA_CHECKPOINT_DB` | optional; defaults to `checkpoints.sqlite` |
+
+Put secrets in without them passing through a shell argument, where they land in
+history and transcripts:
+
+```bash
+read -s -p "value: " V && echo "MONICA_ANTHROPIC_API_KEY=$V" >> .env && unset V
+```
+
+---
+
+## See it work, with no setup
+
+```bash
+.venv/bin/python demo.py                 # plans the week of 2026-09-27
+.venv/bin/python demo.py 2026-11-01      # any Sunday
+```
+
+Runs the whole graph against the seed with no network. Prints every node's
+trace, the plan, guardrail findings and the grocery list split across both
+order windows. The fastest way to see what the system does.
+
+---
+
+## First-time Notion setup
+
+**1.** Create an internal integration at <https://www.notion.so/my-integrations>.
+Enable **Read content**, **Update content**, **Insert content**, **Read
+comments** and **Insert comments**. Put the secret in `.env` as
+`MONICA_NOTION_TOKEN`.
+
+**2.** Open the Notion page the databases should live under, then `···` →
+**Connections** → add the integration. Copy the page id from the URL: the
+32-character string after the last `/`, before any `?`.
+
+> Skipping this is the most common failure. The API returns *"Could not find
+> page"* for a page that plainly exists, because the integration cannot see it.
+
+**3.** Create the databases and load the seed:
+
+```bash
+.venv/bin/python scripts/bootstrap_notion.py <parent_page_id>
+# paste the four printed ids into .env, then:
+.venv/bin/python scripts/push_seed.py --dry-run
+.venv/bin/python scripts/push_seed.py
+```
+
+Both are safe to re-run. `bootstrap_notion.py` skips databases that exist and
+adds any missing properties, so re-run it after pulling changes that alter the
+schema. `push_seed.py` matches recipes on `Slug`, so it updates rather than
+duplicates, and leaves your Household Modifications callouts untouched.
+
+> `push_seed.py` writes immediately when run with no arguments. Use
+> `--dry-run` first if you want to see what it would do.
+
+---
+
+## Weekly use
+
+### Measure plan quality
+
+```bash
+.venv/bin/python scripts/evaluate.py 8            # 8 weeks, from the seed
+.venv/bin/python scripts/evaluate.py 12 --notion  # against the live library
+```
+
+Reports how much the library actually rotates, protein and cuisine variety, why
+recipes are being excluded, and how often the grocery maths had to give up and
+flag a line for review. No pass/fail — it is a measurement, and the useful
+output is usually the exclusion reasons.
+
+`--notion` is slow (roughly 45 API calls per week planned) because every
+recipe's blocks are fetched to read ingredients and modifications.
+
+### Act on your comments
+
+Comment on a recipe or plan page in Notion — what was wrong, what should change.
+
+```bash
+.venv/bin/python scripts/review_feedback.py                    # recipes + plans
+.venv/bin/python scripts/review_feedback.py --all              # + pantry, grocery
+.venv/bin/python scripts/review_feedback.py --ack "Picked up."
+```
+
+A thread counts as handled once Monica has replied in it, so the state is
+visible in Notion rather than hidden in a local file. Run `--ack` *after* acting
+on the feedback, not before.
+
+`--all` is noticeably slower: Notion has no comment search, so this is one
+request per row.
+
+---
+
+## Adding recipes
+
+```bash
+# dry run first - always
+.venv/bin/python scripts/add_recipe.py recipe.pdf
+.venv/bin/python scripts/add_recipe.py recipe.pdf --url https://original/page --save
+.venv/bin/python scripts/add_recipe.py https://minimalistbaker.com/some-recipe/ --save
+```
+
+Prints what it parsed so you can check quantities before anything is written.
+Without `--save` nothing is stored.
+
+**Use the PDF route for sites that cannot or should not be fetched.** The Woks
+of Life, RecipeTin Eats and NYT Cooking disallow `anthropic-ai` and `Claude-Web`
+in robots.txt; Serious Eats, Budget Bytes and Cookie and Kate return Cloudflare
+403s to any non-browser request. Monica works around neither. Print the page to
+PDF from your own browser and pass the file — a printed page keeps its text
+layer, so quantities arrive as exact characters rather than an OCR guess. Pass
+`--url` to record where it came from.
+
+Scanned or photographed PDFs work through the vision path and are flagged
+`NEEDS REVIEW`, because misreading `1/2 tsp` is the failure that quietly ruins a
+shopping list.
+
+**A new recipe is not immediately usable.** It arrives with no cuisine, seasons
+or proteins, and `reheat_quality=acceptable`, so the planner will not put it on a
+leftover night. Set those fields in Notion. That is deliberate: an unproven dish
+should not anchor two nights of dinner.
+
+---
+
+## Tests
+
+```bash
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 64 tests, ~3s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
+```
+
+Nothing in the suite touches Notion or the Anthropic API. Any new test calling
+`monica.wire.build()` inherits your real `.env` unless it opts out — see the
+`offline` fixture in `tests/test_wire.py`.
+
+---
+
+## When something breaks
+
+| Symptom | Cause |
+|---|---|
+| `Could not find page <id>` | The page is not shared with the integration. `···` → Connections. |
+| `Insufficient permissions for this endpoint` | Comment capabilities are off. Enable Read + Insert comments on the integration. |
+| `object has no attribute 'query'` on `databases` | Notion's 2025 API moved querying to data sources. Pull latest; `repository.py` resolves this. |
+| Bootstrap reports fewer properties than expected | `databases.create` silently ignores `properties`; the script applies them via `data_sources.update` and reads back the count. Re-run it. |
+| `HTTP 403` fetching a recipe URL | Cloudflare or an AI opt-out. Print to PDF instead. |
+| `MONICA_ANTHROPIC_API_KEY is not set` | Needed to structure extracted recipe text. |
+| Planner picks the same recipes every week | The eligible pool is too small. Run `evaluate.py` and read the exclusion reasons — usually seasonality or reheat quality. |
+| Duplicate rows in Notion after replanning | Should not happen; writes are idempotent per week. If it does, `Week Start` is probably missing from the Grocery List schema — re-run `bootstrap_notion.py`. |
