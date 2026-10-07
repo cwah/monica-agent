@@ -88,17 +88,35 @@ a density table and produce confidently wrong numbers, `Quantity.__add__` refuse
 and the line is split and flagged `needs_review`. You will see this on the real
 list — it is the system telling the truth.
 
-**Reheat quality is a first-class field.** Every cook is a double batch eaten
-across two nights, so a dish that reheats poorly is structurally unusable no
-matter how good it is fresh. Five of the fifteen seeded recipes are salmon and
-are marked `poor`; the context node filters them out of any week with leftover
-nights, and says so in the trace.
+**Seasonality and reheat quality are preferences, not gates.** Both used to
+exclude recipes outright, and together they cut the autumn pool from 15 recipes
+to 5 — which made the plan near-forced and produced the same three dinners eight
+weeks running.
+
+Seasonality is now judged per ingredient rather than from a recipe's label
+(`ingredients.py`). Anything year-round, or with a frozen version that works —
+corn, peas, spinach, green beans — costs nothing, because frozen corn in October
+beats fresh corn in October. Only genuinely season-bound produce with no
+substitute, like peaches, counts against a dish. A recipe built almost entirely
+on such produce is still refused; one awkward ingredient is merely nudged.
+
+Reheat quality works the same way. The aim is roughly one dish a week that
+keeps, not three, so there is a bonus for the week's *first* keeper rather than a
+penalty on every dish that is best eaten fresh. Widening these two took the pool
+from 5 to 13, distinct recipes over eight weeks from 5 to 8, and protein variety
+from three to five.
 
 **Perishability is decided by category, not a keyword list.** Produce, meat,
 seafood and bakery items ride in the order closest to the cook that needs them;
 pantry and frozen go in the earliest order. Deciding by `GroceryCategory` means
 "shiitake mushrooms" is handled correctly without anyone remembering to add
 "mushroom" to a list.
+
+**Specialty items are not part of the weekly shop.** Gochujang, Shaoxing wine,
+curry roux, sweet potato noodles and the like keep for months and often are not
+stocked by a Whole Foods. They are tagged, listed under a separate *Stock up*
+heading, and never counted against a recipe — a dish should not look expensive
+to cook because it needs a sauce you already own.
 
 **Adapters are Protocols** (`integrations/protocols.py`). The graph never imports
 `notion_client` or `googleapiclient`. Every test runs the real graph over

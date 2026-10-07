@@ -14,6 +14,7 @@ import logging
 from collections import defaultdict
 from datetime import timedelta
 
+from ...ingredients import season_friction
 from ...models import DayLoad, Protein, Recipe, Season
 from ...integrations.protocols import (
     CalendarPort,
@@ -66,14 +67,15 @@ def _is_eligible(recipe: Recipe, state: PlanningState) -> tuple[bool, str]:
             f"{household.min_source_reviews}+ reviews) and not user-vetted"
         )
 
+    # Seasonality and reheat quality are *preferences*, scored by the planner,
+    # not gates. Both used to exclude outright, which cut the autumn pool from
+    # 15 recipes to 5 and made the plan near-forced. The only seasonal exclusion
+    # left is a dish built almost entirely on out-of-season produce with no
+    # frozen substitute - see ingredients.season_friction.
     season = Season.for_month(state["week_start"].month)
-    if recipe.seasons and Season.YEAR_ROUND not in recipe.seasons and season not in recipe.seasons:
-        return False, f"out of season (needs {[s.value for s in recipe.seasons]}, week is {season.value})"
-
-    # A recipe that reheats poorly cannot anchor a double batch eaten over two
-    # nights. It stays eligible only if the household does not use leftovers.
-    if household.leftover_nights_per_cook > 0 and not recipe.reheat_quality.suitable_for_leftovers:
-        return False, f"reheats {recipe.reheat_quality.value}; unusable for leftover nights"
+    friction, offenders = season_friction(recipe, season)
+    if friction >= 1.0:
+        return False, f"built on out-of-season produce ({', '.join(offenders[:3])})"
 
     return True, ""
 

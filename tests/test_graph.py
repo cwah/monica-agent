@@ -55,15 +55,59 @@ def test_week_is_fully_laid_out(state):
     assert kinds.count(MealKind.FLEX) == 1
 
 
-def test_out_of_season_recipes_are_excluded(state):
+def test_seasonality_narrows_the_field_without_emptying_it(state):
+    """Season is a preference, not a gate.
+
+    It used to exclude outright, which cut the autumn pool from 15 to 5 and made
+    the plan near-forced. Summer recipes stay eligible now - frozen corn in
+    October is fine - and only a dish built on genuinely season-bound produce
+    with no frozen substitute is refused.
+    """
     titles = {r.title for r in state["candidate_recipes"]}
-    assert "Pork Tenderloin with Corn, Peaches and Lime" not in titles
+    assert "Oven-Seared Salmon With Corn and Tomatoes" in titles, (
+        "a corn recipe should survive autumn - frozen corn exists"
+    )
+    assert len(state["candidate_recipes"]) > 5, "the pool should no longer be gutted by season"
 
 
-def test_poorly_reheating_recipes_never_anchor_a_leftover_night(state):
-    """Salmon reheats poorly and every cook here covers two nights."""
-    chosen = {r.id for r in state["candidate_recipes"]}
-    assert not any("salmon" in rid for rid in chosen)
+def test_season_bound_produce_is_still_penalised(state):
+    """Peaches have no frozen substitute that works, so they must cost something."""
+    from monica.graph.nodes.planner import _score
+    from monica.models import DayLoad
+
+    by_title = {r.title: r for r in state["candidate_recipes"]}
+    pork = by_title.get("Pork Tenderloin with Corn, Peaches and Lime")
+    if pork is None:
+        pytest.skip("peach recipe not in the eligible pool")
+
+    card = _score(pork, WEEK, DayLoad(day=WEEK), state["household"], [], [])
+    assert card.terms.get("out_of_season", 0) < 0
+
+
+def test_poorly_reheating_recipes_are_allowed_but_discouraged(state):
+    """Fish reheats badly, which should cost it points - not disqualify it.
+
+    Requiring every dish to keep ruled out all five salmon recipes in the
+    library. The household wants roughly one keeper a week, not three.
+    """
+    from monica.graph.nodes.planner import _score
+    from monica.models import DayLoad
+
+    salmon = [r for r in state["candidate_recipes"] if "salmon" in r.id]
+    assert salmon, "salmon should be eligible now"
+
+    card = _score(salmon[0], WEEK, DayLoad(day=WEEK), state["household"], [], [])
+    assert card.terms.get("reheats_poorly", 0) < 0
+
+
+def test_a_week_tends_to_include_one_dish_that_keeps(state):
+    """The weekly-keeper bonus applies to the first keeper, not every one."""
+    lookup = {r.id: r for r in state["candidate_recipes"]}
+    keepers = [
+        rid for rid in state["plan"].recipe_ids
+        if lookup[rid].reheat_quality.suitable_for_leftovers
+    ]
+    assert keepers, "no dish in the week keeps well"
 
 
 def test_side_dishes_are_not_scheduled_as_mains(state):

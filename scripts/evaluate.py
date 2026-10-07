@@ -76,7 +76,8 @@ def main() -> int:
     advisories = Counter()
     pool_sizes: list[int] = []
     week_plans: list[tuple[date, list[str]]] = []
-    grocery_lines = review_lines = staple_lines = 0
+    grocery_lines = review_lines = staple_lines = specialty_lines = 0
+    keeper_weeks = 0
     exclusion_reasons = Counter()
 
     print(f"Evaluating {WEEKS} weeks from {start:%b %-d %Y}  (source: {source})")
@@ -111,6 +112,9 @@ def main() -> int:
         grocery_lines += len(grocery.all_lines)
         review_lines += len(grocery.review_needed)
         staple_lines += sum(1 for line in grocery.all_lines if line.from_staple_rule)
+        specialty_lines += len(grocery.specialty)
+        if any(library[r].reheat_quality.suitable_for_leftovers for r in ids if r in library):
+            keeper_weeks += 1
 
         ctx = next(e for e in state["trace"] if e.node == "context_retriever")
         for reason in ctx.detail.get("rejected", {}).values():
@@ -155,11 +159,14 @@ def main() -> int:
     print("\nGROCERY")
     print(f"  lines / week       {grocery_lines/WEEKS:.1f}")
     print(f"  from staples       {staple_lines/WEEKS:.1f} per week")
+    print(f"  specialty          {specialty_lines/WEEKS:.1f} per week (stock-up, not Whole Foods)")
     print(f"  needs review       {review_lines} total ({review_lines/max(1,grocery_lines):.0%} of lines)")
     if review_lines:
         print("     -> unit conflicts the system refused to guess; check these on the list")
 
     # -- guardrail -------------------------------------------------------
+    print(f"\n  weeks with a dish that keeps   {keeper_weeks}/{WEEKS}")
+
     print("\nGUARDRAIL ADVISORIES")
     for rule, n in advisories.most_common():
         print(f"  {n:>3}x {rule}  ({n/WEEKS:.1f} per week)")

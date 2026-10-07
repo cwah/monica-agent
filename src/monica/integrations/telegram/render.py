@@ -39,8 +39,15 @@ def render_grocery(grocery: GroceryList) -> str:
             f"covers {order.covers_start:%b %-d}-{order.covers_end:%b %-d}",
         ]
         for category, items in order.by_category().items():
+            ordinary = [i for i in items if not i.specialty]
+            if not ordinary:
+                continue
             lines.append(f"_{category.value}_")
-            lines += [f"  \N{BULLET} {line.render()}" for line in items]
+            lines += [f"  \N{BULLET} {line.render()}" for line in ordinary]
+
+    if grocery.specialty:
+        lines += ["", "*Stock up* - not Whole Foods; keeps for months"]
+        lines += [f"  \N{BULLET} {line.render()}" for line in grocery.specialty]
 
     if grocery.review_needed:
         lines += ["", "*Check these* (units could not be merged)"]

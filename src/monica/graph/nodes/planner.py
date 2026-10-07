@@ -29,8 +29,10 @@ from ...models import (
     Protein,
     Recipe,
     ReheatQuality,
+    Season,
     Vessel,
 )
+from ...ingredients import season_friction
 from ...integrations.protocols import LLMPort
 from ..state import PlanningState, TraceEvent
 
@@ -58,8 +60,16 @@ W_SINGLE_VESSEL = 2.0
 W_WITHIN_TIME_BUDGET = 2.5
 W_OVER_TIME_BUDGET = -4.0
 W_BUSY_DAY_QUICK = 3.0
-W_REHEAT_IMPROVES = 2.0
-W_REHEAT_POOR = -3.0
+# Reheat quality is a mild preference, not a gate. The household wants roughly
+# one dish a week that keeps; requiring all three ruled out every fish recipe.
+W_REHEAT_IMPROVES = 1.5
+W_REHEAT_POOR = -1.0
+#: Applied once per week to the first cook that keeps well, so a plan tends to
+#: contain one without every dish having to.
+W_WEEKLY_KEEPER = 2.5
+#: Scales with ingredient-level seasonal friction (0-1), so a dish with one
+#: awkward ingredient is nudged, not banned.
+W_SEASON_FRICTION = -4.0
 W_PROTEIN_REPEAT = -5.0
 W_CUISINE_REPEAT = -1.5
 W_USER_RATING = 1.0
@@ -118,6 +128,15 @@ def _score(
         card.terms["reheats_well"] = W_REHEAT_IMPROVES
     elif recipe.reheat_quality is ReheatQuality.POOR:
         card.terms["reheats_poorly"] = W_REHEAT_POOR
+
+    # Reward the first keeper of the week, not every keeper.
+    if not any(r.reheat_quality.suitable_for_leftovers for r in already_chosen):
+        if recipe.reheat_quality.suitable_for_leftovers:
+            card.terms["weekly_keeper"] = W_WEEKLY_KEEPER
+
+    friction, _ = season_friction(recipe, Season.for_month(day.month))
+    if friction:
+        card.terms["out_of_season"] = W_SEASON_FRICTION * friction
 
     # Variety: penalise proteins and cuisines already used this week.
     chosen_proteins = {p for r in already_chosen for p in r.proteins if p is not Protein.NONE}

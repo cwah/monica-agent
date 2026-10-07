@@ -21,6 +21,20 @@ max_active_minutes: 30
 prefer_single_vessel: true
 require_complete_meal: true # protein + vegetable + carbohydrate in one dish
 
+# Seasonality and reheat quality are PREFERENCES, scored by the planner, not
+# gates. Both used to exclude recipes outright, which cut the autumn pool from
+# 15 to 5 and made the plan near-forced.
+#
+# - Seasonality is judged per ingredient, not from a recipe's label. Anything
+#   year-round or with a good frozen version (corn, peas, spinach, green beans)
+#   costs nothing; only genuinely season-bound produce with no substitute does.
+#   See src/monica/ingredients.py.
+# - Reheat quality: the aim is roughly one dish a week that keeps, not three.
+#   A dish that must be eaten fresh is nudged down, never refused.
+#
+# Weights live in src/monica/graph/nodes/planner.py, deliberately module-level
+# so they are easy to find and tune.
+
 # Applies only to recipes the agent proposes. Anything already in the recipe box
 # is user-vetted and exempt - see Recipe.meets_quality_floor.
 min_source_stars: 4.5
