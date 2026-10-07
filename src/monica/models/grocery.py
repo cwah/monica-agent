@@ -31,6 +31,10 @@ class GroceryLine(BaseModel):
     from_staple_rule: bool = False
     #: Exact product string for the store search, when known.
     product_hint: str | None = None
+    #: Shelf-stable item a Whole Foods may not carry - an Asian grocery or
+    #: online order. Listed separately because it keeps for months, so it is a
+    #: stock-up decision rather than part of the weekly shop.
+    specialty: bool = False
 
     note: str = ""
     #: Set when quantities could not be merged and a human should reconcile.
@@ -78,3 +82,12 @@ class GroceryList(BaseModel):
     @property
     def review_needed(self) -> list[GroceryLine]:
         return [line for line in self.all_lines if line.needs_review]
+
+    @property
+    def specialty(self) -> list[GroceryLine]:
+        """Stock-up items, not part of the weekly supermarket run."""
+        return [line for line in self.all_lines if line.specialty]
+
+    @property
+    def supermarket(self) -> list[GroceryLine]:
+        return [line for line in self.all_lines if not line.specialty]

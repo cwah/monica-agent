@@ -31,6 +31,7 @@ from ...models import (
     ResolvedRecipe,
     sum_quantities,
 )
+from ...ingredients import is_specialty
 from ..state import PlanningState, TraceEvent
 
 #: Categories whose contents degrade fast enough that they should ride in the
@@ -151,6 +152,7 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                         source_lines=entry["raw"],
                         pantry_covered=covered,
                         needs_review=len(combined) > 1,
+                        specialty=is_specialty(entry["name"]),
                         note="units could not be merged" if len(combined) > 1 else "",
                     )
                 )
@@ -186,7 +188,8 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                     node="grocery_calculator",
                     summary=(
                         f"{len(grocery.all_lines)} lines across {len(windows)} orders; "
-                        f"{len(excluded)} excluded; {len(grocery.review_needed)} need review"
+                        f"{len(excluded)} excluded; {len(grocery.review_needed)} need review; "
+                        f"{len(grocery.specialty)} specialty"
                     ),
                     detail={"excluded": excluded},
                 )
@@ -229,7 +232,9 @@ def _assign_lines(lines: list[GroceryLine], windows: list[OrderWindow], groups: 
     by_name = {entry["name"]: entry for entry in groups.values()}
 
     for line in lines:
-        if line.from_staple_rule:
+        # Specialty items keep for months and come from a different shop, so
+        # they ride in the first order and are rendered apart from it.
+        if line.from_staple_rule or line.specialty:
             windows[0].lines.append(line)
             continue
 

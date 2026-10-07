@@ -156,20 +156,31 @@ def check_protein_variety(
 def check_leftover_viability(
     plan: MealPlan, recipes: dict[str, Recipe], household: HouseholdProfile
 ) -> Iterator[RuleViolation]:
-    """Hard: a cook covering leftover nights must survive to day two."""
+    """Advisory: how well the week's dishes hold.
+
+    This used to block a plan outright, which disqualified every fish recipe in
+    the library. The household's actual preference is softer - roughly one dish
+    a week that keeps well, not three - so a poorly-reheating dish is now worth
+    flagging, not refusing.
+    """
+    keepers = 0
     for session in plan.cook_sessions:
         recipe = recipes.get(session.recipe_id)
-        if recipe is None or not session.leftover_days:
+        if recipe is None:
+            continue
+        if recipe.reheat_quality.suitable_for_leftovers:
+            keepers += 1
+        if not session.leftover_days:
             continue
         if not recipe.reheat_quality.suitable_for_leftovers:
             yield RuleViolation(
                 rule_id="leftover_viability",
-                severity=Severity.HARD,
+                severity=Severity.SOFT,
                 message=f"{recipe.title} reheats {recipe.reheat_quality.value} but covers "
                 f"{len(session.leftover_days)} leftover night(s)",
                 recipe_id=recipe.id,
                 day=session.day,
-                suggestion="Pick a dish that holds, or cook this one for a single night.",
+                suggestion="Eat it the night it is cooked, or plan something else for day two.",
             )
         elif recipe.reheat_quality is ReheatQuality.ACCEPTABLE:
             yield RuleViolation(
@@ -180,6 +191,14 @@ def check_leftover_viability(
                 day=session.day,
                 suggestion="Store components separately to keep day two decent.",
             )
+
+    if plan.cook_sessions and keepers == 0:
+        yield RuleViolation(
+            rule_id="leftover_viability",
+            severity=Severity.SOFT,
+            message="nothing this week keeps well - every dish wants eating fresh",
+            suggestion="One dish that holds makes the week more forgiving.",
+        )
 
 
 def check_coverage(
