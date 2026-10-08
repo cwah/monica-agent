@@ -15,6 +15,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 from ...ingredients import season_friction
+from ...rules.availability import assess_week
 from ...models import DayLoad, Recipe, Season
 from ...integrations.protocols import (
     CalendarPort,
@@ -102,9 +103,20 @@ def build_context_node(
     def context_retriever(state: PlanningState) -> dict:
         week_start = state["week_start"]
         week_end = week_start + timedelta(days=6)
+        household = state["household"]
 
         snapshot = pantry.snapshot(week_start)
         slots = calendar.busy_slots(week_start, week_end)
+
+        events = []
+        if hasattr(calendar, "events"):
+            try:
+                events = calendar.events(week_start, week_end)
+            except Exception:  # noqa: BLE001 - a calendar outage must not block planning
+                log.exception("could not read calendar events; planning without them")
+        availability = assess_week(
+            week_start, events, trip_calendars=set(household.store.trip_calendars)
+        )
 
         history: list = []
         if plans is not None:
@@ -125,6 +137,7 @@ def build_context_node(
 
         return {
             "pantry": snapshot,
+            "availability": availability,
             "cook_history": history,
             "busy_slots": slots,
             "day_loads": loads,
@@ -135,9 +148,15 @@ def build_context_node(
                     summary=(
                         f"{len(eligible)}/{len(all_recipes)} recipes eligible; "
                         f"{len(snapshot.items)} pantry items; {len(busy_days)} busy days; "
-                        f"{len(history)} recent cooks"
+                        f"{len(history)} recent cooks; {availability.summary()}"
                     ),
-                    detail={"rejected": rejected, "busy_days": busy_days},
+                    detail={
+                        "rejected": rejected,
+                        "busy_days": busy_days,
+                        "calendar": [availability.summary()]
+                        + [f"away: {t.title} {t.start}..{t.end}" for t in availability.trips]
+                        + [f"booked over dinner: {d}" for d in availability.blocked_evenings],
+                    },
                 )
             ],
         }

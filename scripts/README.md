@@ -21,6 +21,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `sync_nyt.py` | NYT private notes | merges notes into Recipes | `MONICA_NYT_COOKIE` + Notion |
 | `import_pdfs.py` | a folder of PDFs | new Recipes rows + covers | Anthropic key + Notion |
 | `backfill_covers.py` | source pages | page covers, Source URL | Notion (NYT cookie helps) |
+| `check_calendar.py` | Google Calendar | nothing | `credentials.json` |
 
 `.env` keys:
 
@@ -86,6 +87,58 @@ duplicates, and leaves your Household Modifications callouts untouched.
 > `--dry-run` first if you want to see what it would do.
 
 ---
+
+## Setting up Google Calendar
+
+The calendar answers two questions: whether a week is worth planning at all, and
+which evenings are actually free.
+
+**1. Create OAuth credentials.** At <https://console.cloud.google.com>, make (or
+pick) a project, enable the **Google Calendar API**, then Credentials → Create
+credentials → **OAuth client ID** → **Desktop app**. Download the JSON and save
+it as `credentials.json` in the repo root. It is gitignored.
+
+**2. Authorise.** The first run opens a browser and writes `token.json`:
+
+```bash
+.venv/bin/python scripts/check_calendar.py --list
+```
+
+That prints every calendar the account can see, marking the ones Monica reads.
+
+**3. Check the names.** `seed/household.yaml` lists them under `store.calendars`,
+with `store.trip_calendars` naming the ones that mean *away from home*:
+
+```yaml
+calendars: [Kids, Family Shared Events, Trips]
+trip_calendars: [Trips]
+```
+
+Names must match Google exactly. A name that matches nothing raises rather than
+quietly contributing no events — a calendar silently missing is indistinguishable
+from a calendar with nothing in it.
+
+```bash
+.venv/bin/python scripts/check_calendar.py              # the next planning week
+.venv/bin/python scripts/check_calendar.py 2026-11-08   # a specific Sunday
+```
+
+### What the rules do
+
+**A week is skipped entirely** when a trip covers the shopping weekend — the
+Saturday before and the Sunday the week starts on — or when three or more days
+that week are spent away. Either way the food would outlast the people.
+
+**An evening is dropped** when something is booked between 5pm and 8pm. Those
+nights are not cooked for, and leftovers are not counted against them either: a
+Monday cook does not cover Tuesday if Tuesday is spoken for. Fewer free evenings
+means fewer cooks — four free evenings carry two double batches, not three.
+
+**Trips are identified by their calendar, not their titles.** TripIt has no
+usable API, so trips arrive as ordinary all-day events on a synced calendar;
+"Flight to Tokyo" on the family calendar is an event, not travel. All-day events
+on other calendars do not block dinner, since a birthday or a deadline does not
+stop you cooking.
 
 ## Weekly use
 
@@ -251,6 +304,8 @@ Nothing in the suite touches Notion or the Anthropic API. Any new test calling
 | `HTTP 403` fetching a recipe URL | Cloudflare or an AI opt-out. Print to PDF instead. |
 | `MONICA_ANTHROPIC_API_KEY is not set` | Needed to structure extracted recipe text. |
 | `NYT rejected the cookie (401)` | The NYT-S cookie expired. Copy a fresh one. |
+| `no calendar named [...]` | A name in `store.calendars` does not match Google. Run `check_calendar.py --list`. |
+| A week plans nothing | A trip covers the shopping weekend, or 3+ days that week are travel. `check_calendar.py` shows which. |
 | A long recipe never gets scheduled | Over `weeknight_effort_limit` it only fits a weekend, and there is one weekend cook day a week. Record a real hands-on time if the elapsed figure overstates the work. |
 | A recipe shows `active` of 5 minutes | Recipe sites publish prep time, not hands-on time. Monica leaves `active_minutes` empty and schedules on elapsed time; set it by hand only where you know the real figure. |
 | Planner picks the same recipes every week | The eligible pool is too small. Run `evaluate.py` and read the exclusion reasons — usually seasonality or reheat quality. |

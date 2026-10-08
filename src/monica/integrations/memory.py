@@ -11,6 +11,7 @@ from datetime import date, timedelta
 
 from ..models import (
     BusySlot,
+    CalendarEvent,
     GroceryList,
     HouseholdProfile,
     MealPlan,
@@ -106,13 +107,21 @@ class InMemoryPlanRepository:
 
 
 class StaticCalendar:
-    """Calendar stub. Pass busy slots to exercise the busy-day scoring."""
+    """Calendar stub. Pass busy slots and/or events to exercise the rules."""
 
-    def __init__(self, slots: list[BusySlot] | None = None) -> None:
+    def __init__(
+        self,
+        slots: list[BusySlot] | None = None,
+        events: list[CalendarEvent] | None = None,
+    ) -> None:
         self._slots = slots or []
+        self._events = events or []
 
     def busy_slots(self, start: date, end: date) -> list[BusySlot]:
         return [s for s in self._slots if start <= s.start <= end]
+
+    def events(self, start: date, end: date) -> list[CalendarEvent]:
+        return [e for e in self._events if e.start.date() <= end and e.end.date() >= start]
 
 
 class RecordingApprover:

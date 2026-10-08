@@ -67,6 +67,13 @@ class StoreProfile(BaseModel):
     #: How many days of food a single order must cover.
     order_covers_days: int = 4
 
+    #: Calendars to read, by their display name in Google Calendar.
+    calendars: list[str] = Field(default_factory=list)
+    #: Of those, the ones whose events mean "away from home". TripIt has no
+    #: usable API, so trips arrive as all-day events on a synced calendar and
+    #: the calendar name is the only reliable signal.
+    trip_calendars: list[str] = Field(default_factory=list)
+
     def next_order_dates(self, week_start: date, count: int = 2) -> list[date]:
         """The order dates falling in the planning week, in chronological order."""
         found: list[date] = []
