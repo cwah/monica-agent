@@ -111,9 +111,32 @@ def test_a_week_tends_to_include_one_dish_that_keeps(state):
     assert keepers, "no dish in the week keeps well"
 
 
-def test_side_dishes_are_not_scheduled_as_mains(state):
-    planned = set(state["plan"].recipe_ids)
-    assert "ginger-scallion-broccoli-salad" not in planned
+def test_side_dishes_are_not_scheduled_as_mains():
+    """A side dish must never anchor a dinner.
+
+    Built here rather than relying on one existing in the library: the last side
+    dish was deleted, and a test that asserts the absence of a recipe nobody has
+    passes without checking anything.
+    """
+    from monica.graph.nodes.context import _is_eligible
+    from monica.graph.state import initial_state
+    from monica.models import Ingredient, Protein, Recipe
+    from monica.seed import loader
+
+    side = Recipe(
+        id="broccoli-side",
+        title="Broccoli Side",
+        servings=4,
+        total_minutes=20,
+        user_vetted=True,
+        proteins=[Protein.NONE],
+        tags=["side_dish"],
+        ingredients=[Ingredient(raw_text="1 lb broccoli", name="broccoli florets")],
+    )
+    st = initial_state(WEEK, loader.load_household())
+    eligible, reason = _is_eligible(side, st)
+    assert not eligible
+    assert "dinner main" in reason
 
 
 def test_no_blocking_violations_reach_approval(state):
@@ -364,10 +387,30 @@ def test_a_main_that_needs_a_carb_alongside_counts_as_dinner():
     assert not _is_complete_meal(without), "without an accompaniment it is not a dinner"
 
 
-def test_genuine_side_dishes_are_still_excluded(state):
-    """Widening completeness must not let a bowl of broccoli become dinner."""
-    titles = {r.title for r in state["candidate_recipes"]}
-    assert "Ginger Scallion Broccoli Salad" not in titles
+def test_an_accompaniment_cannot_turn_a_side_into_a_main():
+    """Widening completeness must not let a bowl of broccoli become dinner.
+
+    Even with bread alongside, a tagged side dish stays a side dish.
+    """
+    from monica.graph.nodes.context import _is_eligible
+    from monica.graph.state import initial_state
+    from monica.models import Ingredient, Protein, Recipe
+    from monica.seed import loader
+
+    side = Recipe(
+        id="broccoli-side",
+        title="Broccoli Side",
+        servings=4,
+        total_minutes=20,
+        user_vetted=True,
+        proteins=[Protein.NONE],
+        tags=["side_dish"],
+        serve_with=["crusty bread", "leftover roast chicken"],
+        ingredients=[Ingredient(raw_text="1 lb broccoli", name="broccoli florets")],
+    )
+    st = initial_state(WEEK, loader.load_household())
+    eligible, _ = _is_eligible(side, st)
+    assert not eligible
 
 
 def test_accompaniments_are_bought_unless_never_ordered():
