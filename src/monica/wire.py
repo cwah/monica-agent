@@ -92,13 +92,19 @@ def build(*, durable: bool = True) -> tuple[Orchestrator, WiringReport]:
 
     # -- Calendar --------------------------------------------------------
     creds = Path(settings.google_credentials_path)
+    profile = households.load_profile()
     if creds.exists():
         from .integrations.calendar.google import GoogleCalendar
 
         calendar = GoogleCalendar.from_credentials(
-            creds, Path(settings.google_token_path), settings.google_calendar_ids
+            creds,
+            Path(settings.google_token_path),
+            settings.google_calendar_ids,
+            calendar_names=profile.store.calendars or None,
         )
         report.parts["calendar"] = "live"
+        if profile.store.calendars:
+            report.notes.append(f"calendars: {', '.join(profile.store.calendars)}")
     else:
         calendar = StaticCalendar()
         report.parts["calendar"] = "stub"

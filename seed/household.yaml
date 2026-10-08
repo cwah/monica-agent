@@ -55,6 +55,12 @@ store:
   order_weekdays: [6, 2] # Sunday and Wednesday (Mon=0)
   order_covers_days: 4
 
+  # Google Calendar display names. Trips come from a TripIt-synced calendar;
+  # since TripIt has no usable API they arrive as ordinary all-day events, and
+  # the calendar they are on is what marks them as travel.
+  calendars: [Finn, Family Shared Events, Trips]
+  trip_calendars: [Trips]
+
 dietary_rules:
   - id: dairy_free
     kind: exclude

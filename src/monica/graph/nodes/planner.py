@@ -241,27 +241,35 @@ def _is_complete_meal(recipe: Recipe) -> bool:
     )
 
 
-def _choose_cook_days(week_start: date, loads: list[DayLoad], count: int) -> list[date]:
+def _choose_cook_days(
+    week_start: date,
+    loads: list[DayLoad],
+    count: int,
+    available: set[date] | None = None,
+) -> list[date]:
     """Spread cooks across the week, preferring quieter days.
 
     Cooking every other day is the natural fit for cook-then-leftovers, so we
-    start from an even spread and then nudge each slot toward the least busy of
-    its immediate neighbours.
+    start from an even spread and nudge each slot toward the least busy of its
+    neighbours. Evenings the calendar has already claimed are not candidates at
+    all - cooking for a night nobody is home is food thrown away.
     """
     if count <= 0:
         return []
     by_day = {load.day: load for load in loads}
+    week = [week_start + timedelta(days=i) for i in range(7)]
+    usable = [d for d in week if available is None or d in available]
+    if not usable:
+        return []
+
     stride = max(1, 7 // count)
     chosen: list[date] = []
 
     for i in range(count):
         ideal = week_start + timedelta(days=i * stride)
-        window = [ideal + timedelta(days=d) for d in (0, 1, -1)]
-        window = [
-            d
-            for d in window
-            if week_start <= d <= week_start + timedelta(days=6) and d not in chosen
-        ]
+        # Widen outward from the ideal day until a free evening turns up.
+        window = [ideal + timedelta(days=d) for d in (0, 1, -1, 2, -2, 3, -3)]
+        window = [d for d in window if d in usable and d not in chosen]
         if not window:
             continue
         chosen.append(min(window, key=lambda d: by_day[d].busy_minutes if d in by_day else 0))
@@ -272,13 +280,38 @@ def _choose_cook_days(week_start: date, loads: list[DayLoad], count: int) -> lis
 def build_planner_node(llm: LLMPort | None = None):
     def meal_planner(state: PlanningState) -> dict:
         household: HouseholdProfile = state["household"]
+        availability = state.get("availability")
+        if availability is not None and availability.skip_week:
+            plan = MealPlan(
+                week_start=state["week_start"],
+                status=PlanStatus.DRAFT,
+                rationale=f"No plan this week - {availability.skip_reason}.",
+            )
+            plan.rebuild_meals()
+            return {
+                "plan": plan,
+                "trace": [
+                    TraceEvent(
+                        node="meal_planner",
+                        summary=f"skipped: {availability.skip_reason}",
+                        detail={"trips": [t.title for t in availability.trips]},
+                    )
+                ],
+            }
+
         candidates: list[Recipe] = list(state.get("candidate_recipes", []))
         loads: list[DayLoad] = state.get("day_loads", [])
         excluded = set(state.get("excluded_recipe_ids", []))
         candidates = [r for r in candidates if r.id not in excluded]
         history: list = list(state.get("cook_history", []))
 
-        cook_days = _choose_cook_days(state["week_start"], loads, household.cooks_per_week)
+        availability = state.get("availability")
+        free = set(availability.available_days) if availability else None
+        wanted = household.cooks_per_week
+        if availability:
+            # Never plan more cooks than the free evenings can carry.
+            wanted = min(wanted, availability.cooks_supported(household.leftover_nights_per_cook))
+        cook_days = _choose_cook_days(state["week_start"], loads, wanted, free)
         load_by_day = {load.day: load for load in loads}
 
         chosen: list[Recipe] = []
@@ -299,6 +332,9 @@ def build_planner_node(llm: LLMPort | None = None):
                 day + timedelta(days=n + 1) for n in range(household.leftover_nights_per_cook)
             ]
             covers = [d for d in covers if d <= state["week_start"] + timedelta(days=6)]
+            # Leftovers eaten on a night nobody is home are leftovers binned.
+            if free is not None:
+                covers = [d for d in covers if d in free]
 
             sessions.append(
                 CookSession(

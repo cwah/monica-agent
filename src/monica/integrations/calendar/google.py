@@ -13,7 +13,7 @@ import datetime as dt
 import logging
 from pathlib import Path
 
-from ...models import BusySlot
+from ...models import BusySlot, CalendarEvent
 
 log = logging.getLogger(__name__)
 
@@ -21,9 +21,66 @@ SCOPES = ["https://www.googleapis.com/auth/calendar.readonly"]
 
 
 class GoogleCalendar:
-    def __init__(self, service, calendar_ids: list[str] | None = None) -> None:
+    """Reads a named set of calendars.
+
+    Calendars are configured by their display name - "Finn", "Trips" - because
+    that is what a person sees in Google Calendar; the ids are opaque strings.
+    Names are resolved once against the calendar list, and a name that matches
+    nothing is reported rather than silently contributing no events.
+    """
+
+    def __init__(
+        self,
+        service,
+        calendar_ids: list[str] | None = None,
+        *,
+        calendar_names: list[str] | None = None,
+    ) -> None:
         self._service = service
-        self._calendar_ids = calendar_ids or ["primary"]
+        self._names = calendar_names or []
+        self._resolved: dict[str, str] | None = None
+        self._calendar_ids = calendar_ids or ([] if calendar_names else ["primary"])
+
+    # -- name resolution -------------------------------------------------
+
+    def available_calendars(self) -> dict[str, str]:
+        """Every calendar the account can see, as {name: id}."""
+        found: dict[str, str] = {}
+        page = None
+        while True:
+            response = self._service.calendarList().list(pageToken=page).execute()
+            for entry in response.get("items", []):
+                name = entry.get("summaryOverride") or entry.get("summary") or ""
+                if name:
+                    found[name] = entry["id"]
+            page = response.get("nextPageToken")
+            if not page:
+                return found
+
+    def resolve(self) -> dict[str, str]:
+        """{name: id} for the configured names. Raises if a name is unknown."""
+        if self._resolved is not None:
+            return self._resolved
+        if not self._names:
+            self._resolved = {cid: cid for cid in self._calendar_ids}
+            return self._resolved
+
+        available = self.available_calendars()
+        lowered = {name.lower(): (name, cid) for name, cid in available.items()}
+        resolved: dict[str, str] = {}
+        missing: list[str] = []
+        for wanted in self._names:
+            hit = lowered.get(wanted.lower())
+            if hit is None:
+                missing.append(wanted)
+            else:
+                resolved[hit[0]] = hit[1]
+        if missing:
+            raise LookupError(
+                f"no calendar named {missing}; this account can see: {sorted(available)}"
+            )
+        self._resolved = resolved
+        return resolved
 
     @classmethod
     def from_credentials(
@@ -31,6 +88,8 @@ class GoogleCalendar:
         credentials_path: Path,
         token_path: Path,
         calendar_ids: list[str] | None = None,
+        *,
+        calendar_names: list[str] | None = None,
     ) -> "GoogleCalendar":
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
@@ -48,14 +107,77 @@ class GoogleCalendar:
                 creds = flow.run_local_server(port=0)
             token_path.write_text(creds.to_json())
 
-        return cls(build("calendar", "v3", credentials=creds), calendar_ids)
+        return cls(
+            build("calendar", "v3", credentials=creds),
+            calendar_ids,
+            calendar_names=calendar_names,
+        )
+
+    def _raw_events(self, start: dt.date, end: dt.date) -> list[tuple[str, dict]]:
+        """(calendar name, event) for everything in the window."""
+        time_min = dt.datetime.combine(start, dt.time.min).isoformat() + "Z"
+        time_max = dt.datetime.combine(end, dt.time.max).isoformat() + "Z"
+
+        out: list[tuple[str, dict]] = []
+        for name, calendar_id in self.resolve().items():
+            try:
+                response = (
+                    self._service.events()
+                    .list(
+                        calendarId=calendar_id,
+                        timeMin=time_min,
+                        timeMax=time_max,
+                        singleEvents=True,
+                        orderBy="startTime",
+                        maxResults=250,
+                    )
+                    .execute()
+                )
+            except Exception:  # noqa: BLE001 - one calendar failing is not fatal
+                log.exception("calendar %s unavailable", name)
+                continue
+            for event in response.get("items", []):
+                if event.get("transparency") == "transparent":
+                    continue  # marked "free"
+                out.append((name, event))
+        return out
+
+    def events(self, start: dt.date, end: dt.date) -> list[CalendarEvent]:
+        """Individual events, tagged with the calendar they came from."""
+        parsed: list[CalendarEvent] = []
+        for name, event in self._raw_events(start, end):
+            begin_raw, finish_raw = event.get("start", {}), event.get("end", {})
+            title = event.get("summary", "")
+            if "date" in begin_raw:
+                try:
+                    begin = dt.datetime.fromisoformat(begin_raw["date"])
+                    finish = dt.datetime.fromisoformat(
+                        finish_raw.get("date", begin_raw["date"])
+                    )
+                except ValueError:
+                    continue
+                parsed.append(
+                    CalendarEvent(
+                        start=begin, end=finish, title=title, calendar=name, all_day=True
+                    )
+                )
+                continue
+            try:
+                begin = dt.datetime.fromisoformat(begin_raw["dateTime"])
+                finish = dt.datetime.fromisoformat(finish_raw["dateTime"])
+            except (KeyError, ValueError):
+                continue
+            parsed.append(
+                CalendarEvent(start=begin, end=finish, title=title, calendar=name)
+            )
+        return parsed
 
     def busy_slots(self, start: dt.date, end: dt.date) -> list[BusySlot]:
         time_min = dt.datetime.combine(start, dt.time.min).isoformat() + "Z"
         time_max = dt.datetime.combine(end, dt.time.max).isoformat() + "Z"
 
         slots: list[BusySlot] = []
-        for calendar_id in self._calendar_ids:
+        for calendar_id in self.resolve().values():
             try:
                 response = (
                     self._service.events()

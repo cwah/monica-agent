@@ -1,5 +1,6 @@
 """Pydantic domain models. Import from here, not from submodules."""
 
+from .calendar import CalendarEvent, TripWindow, WeekAvailability
 from .enums import (
     Cuisine,
     GroceryCategory,
@@ -30,6 +31,7 @@ from .recipe import (
 
 __all__ = [
     "BusySlot",
+    "CalendarEvent",
     "CookSession",
     "Cuisine",
     "DayLoad",
@@ -64,6 +66,8 @@ __all__ = [
     "StapleRule",
     "StorageLocation",
     "StoreProfile",
+    "TripWindow",
+    "WeekAvailability",
     "Unit",
     "UrlStr",
     "Vessel",

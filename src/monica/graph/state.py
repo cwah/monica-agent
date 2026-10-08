@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..models import (
     BusySlot,
+    WeekAvailability,
     DayLoad,
     GroceryList,
     HouseholdProfile,
@@ -63,6 +64,9 @@ class PlanningState(TypedDict, total=False):
     pantry: PantrySnapshot
     busy_slots: list[BusySlot]
     day_loads: list[DayLoad]
+    #: What the calendar says about this week - trips, booked evenings,
+    #: and whether the week is worth planning at all.
+    availability: WeekAvailability
     candidate_recipes: list[Recipe]
     #: (cook_date, recipe_id) from previous weeks. Drives the recency
     #: penalty and gives cadence rules a window wider than this week.

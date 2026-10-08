@@ -17,6 +17,7 @@ from typing import Protocol, runtime_checkable
 
 from ..models import (
     BusySlot,
+    CalendarEvent,
     GroceryList,
     HouseholdProfile,
     MealPlan,
@@ -88,7 +89,17 @@ class PlanRepository(Protocol):
 
 @runtime_checkable
 class CalendarPort(Protocol):
-    def busy_slots(self, start: date, end: date) -> list[BusySlot]: ...
+    def busy_slots(self, start: date, end: date) -> list[BusySlot]:
+        """Coarse busyness, for steering quick recipes onto loaded days."""
+        ...
+
+    def events(self, start: date, end: date) -> list[CalendarEvent]:
+        """Individual events, tagged with the calendar they came from.
+
+        Needed because the rules care about *which* calendar: a trip is a trip
+        because it is on the travel calendar, not because of its title.
+        """
+        ...
 
 
 @runtime_checkable
