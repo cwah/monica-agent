@@ -127,6 +127,14 @@ stocked by a Whole Foods. They are tagged, listed under a separate *Stock up*
 heading, and never counted against a recipe — a dish should not look expensive
 to cook because it needs a sauce you already own.
 
+**Time estimates are honest about what is known.** Recipe sites publish prep
+time, which is pre-cooking chopping, and no site publishes hands-on time.
+Mapping prep time onto "active minutes" produced absurdities — 5 minutes for a
+dish that occupies half an hour — and those numbers drove the busy-evening
+scoring. `Recipe.effort_minutes` now uses a human-recorded hands-on time where
+one exists and elapsed time otherwise, which overstates a slow braise but never
+pretends a 30-minute dish takes 5.
+
 **Adapters are Protocols** (`integrations/protocols.py`). The graph never imports
 `notion_client` or `googleapiclient`. Every test runs the real graph over
 in-memory fakes (`integrations/memory.py`), which are also the reference for what

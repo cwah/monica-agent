@@ -113,9 +113,9 @@ def _score(
     if household.prefer_single_vessel and recipe.vessel.is_single_vessel:
         card.terms["single_vessel"] = W_SINGLE_VESSEL
 
-    active = recipe.active_minutes or recipe.total_minutes or 999
+    active = recipe.effort_minutes
     budget = load.cooking_budget_minutes
-    if active <= min(budget, household.max_active_minutes):
+    if active <= min(budget, household.max_effort_minutes):
         card.terms["within_time_budget"] = W_WITHIN_TIME_BUDGET
     elif active > budget:
         card.terms["over_time_budget"] = W_OVER_TIME_BUDGET
@@ -169,7 +169,7 @@ def _rank(card: ScoreCard, recipe: Recipe) -> tuple:
     weeks. Ties break toward the quicker cook, then by id so the outcome is
     reproducible regardless of source.
     """
-    return (-card.total, recipe.active_minutes or 10_000, recipe.id)
+    return (-card.total, recipe.effort_minutes, recipe.id)
 
 
 def _is_complete_meal(recipe: Recipe) -> bool:
@@ -262,7 +262,7 @@ def build_planner_node(llm: LLMPort | None = None):
                     recipe_id=best_recipe.id,
                     scale=household.default_batch_scale,
                     covers=covers,
-                    est_active_minutes=best_recipe.active_minutes,
+                    est_active_minutes=best_recipe.effort_minutes,
                 )
             )
             chosen.append(best_recipe)

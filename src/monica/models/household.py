@@ -84,7 +84,9 @@ class HouseholdProfile(BaseModel):
 
     # -- preferences -----------------------------------------------------
     preferred_cuisines: list[Cuisine] = Field(default_factory=list)
-    max_active_minutes: int = 30
+    #: Ceiling on Recipe.effort_minutes - hands-on time where a human has
+    #: recorded it, elapsed time otherwise.
+    max_effort_minutes: int = 30
     prefer_single_vessel: bool = True
     require_complete_meal: bool = Field(
         default=True, description="Protein + vegetable + carbohydrate in one dish"

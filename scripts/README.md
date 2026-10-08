@@ -18,6 +18,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `add_recipe.py` | a PDF or URL | Recipes row, with `--save` | Anthropic key; Notion to save |
 | `review_feedback.py` | Notion comments | replies, with `--ack` | Notion token + comment permissions |
 | `log_cook.py` | Recipes + Meal Plans | Times Cooked, Cooked Ids, a comment | Notion token + plans db |
+| `sync_nyt.py` | NYT private notes | merges notes into Recipes | `MONICA_NYT_COOKIE` + Notion |
 
 `.env` keys:
 
@@ -26,6 +27,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `MONICA_NOTION_TOKEN` | anything touching Notion |
 | `MONICA_NOTION_RECIPES_DB` / `_PANTRY_DB` / `_PLANS_DB` / `_GROCERY_DB` | printed by `bootstrap_notion.py` |
 | `MONICA_ANTHROPIC_API_KEY` | parsing recipes from PDFs and URLs |
+| `MONICA_NYT_COOKIE` | syncing your NYT Cooking notes |
 | `MONICA_CHECKPOINT_DB` | optional; defaults to `checkpoints.sqlite` |
 
 Put secrets in without them passing through a shell argument, where they land in
@@ -99,6 +101,31 @@ output is usually the exclusion reasons.
 
 `--notion` is slow (roughly 45 API calls per week planned) because every
 recipe's blocks are fetched to read ingredients and modifications.
+
+### Sync notes from NYT Cooking
+
+```bash
+.venv/bin/python scripts/sync_nyt.py --dry-run
+.venv/bin/python scripts/sync_nyt.py
+```
+
+Fetches your private notes from NYT's own JSON endpoint and merges them in.
+Nothing is ever deleted: notes are deduplicated on text, notes written in Notion
+survive, and a recipe that fails to fetch is reported and skipped rather than
+treated as having no notes.
+
+Needs `MONICA_NYT_COOKIE` — your own `NYT-S` session cookie (DevTools →
+Application → Cookies). It expires every few weeks; a 401 tells you to re-paste
+it. Add it without it passing through shell history:
+
+```bash
+read -s -p "NYT-S: " V && echo "MONICA_NYT_COOKIE=$V" >> .env && unset V
+```
+
+**Your star rating and the COOKED badge are not synced.** They are rendered by
+the NYT app but exposed by no endpoint — the candidates either 404 or return
+only the aggregate public rating. `log_cook.py` maintains those instead, which
+is better: a count Monica keeps is real, where NYT's badge is a one-way boolean.
 
 ### Confirm what you actually cooked
 
@@ -188,5 +215,7 @@ Nothing in the suite touches Notion or the Anthropic API. Any new test calling
 | Bootstrap reports fewer properties than expected | `databases.create` silently ignores `properties`; the script applies them via `data_sources.update` and reads back the count. Re-run it. |
 | `HTTP 403` fetching a recipe URL | Cloudflare or an AI opt-out. Print to PDF instead. |
 | `MONICA_ANTHROPIC_API_KEY is not set` | Needed to structure extracted recipe text. |
+| `NYT rejected the cookie (401)` | The NYT-S cookie expired. Copy a fresh one. |
+| A recipe shows `active` of 5 minutes | Recipe sites publish prep time, not hands-on time. Monica leaves `active_minutes` empty and schedules on elapsed time; set it by hand only where you know the real figure. |
 | Planner picks the same recipes every week | The eligible pool is too small. Run `evaluate.py` and read the exclusion reasons — usually seasonality or reheat quality. |
 | Duplicate rows in Notion after replanning | Should not happen; writes are idempotent per week. If it does, `Week Start` is probably missing from the Grocery List schema — re-run `bootstrap_notion.py`. |

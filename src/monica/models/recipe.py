@@ -116,7 +116,14 @@ class Recipe(BaseModel):
     author: str | None = None
 
     servings: int = Field(gt=0, description="As written by the source")
+    #: Hands-on time. Recipe sites do not publish this - NYT's "Prep Time" is
+    #: pre-cooking chopping, which is not the same thing and reads absurdly low
+    #: (5 minutes for a dish that occupies half an hour). So this is left empty
+    #: on import and only set by a human, where it carries real information: a
+    #: 90-minute braise that is 10 minutes of work is a fine weeknight dish.
     active_minutes: int | None = None
+    #: Elapsed time start to finish. Always populated from the source, and the
+    #: default scheduling signal because it is what ties you to the kitchen.
     total_minutes: int | None = None
     vessel: Vessel = Vessel.MULTI
 
@@ -150,6 +157,19 @@ class Recipe(BaseModel):
     notion_page_id: str | None = None
     cover_image_url: UrlStr | None = None
     tags: list[str] = Field(default_factory=list)
+
+    @property
+    def effort_minutes(self) -> int:
+        """What this costs you on a weeknight.
+
+        A human-recorded hands-on time wins when present, because it is the
+        better answer and someone deliberately supplied it. Otherwise elapsed
+        time, which overstates the burden for a slow braise but never pretends
+        a 30-minute dish takes 5.
+        """
+        if self.active_minutes is not None:
+            return self.active_minutes
+        return self.total_minutes if self.total_minutes is not None else 999
 
     @field_validator("proteins")
     @classmethod

@@ -97,6 +97,8 @@ def ingest_url(url: str, *, llm: LLMPort | None = None, session=None) -> Ingesti
         )
         author = _safe(scraper.author)
 
+        # active_minutes stays None: scrapers expose prep time, which is not
+        # hands-on time. Better empty than wrong.
         return IngestionResult(
             recipe=_build(
                 url, title, author, servings, None, total, ingredient_lines, instructions, rating
