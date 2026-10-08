@@ -101,6 +101,8 @@ class RecipeMapper:
             "Tags": {"multi_select": [{"name": t} for t in recipe.tags]},
             # Short free text; the 2000-char rich_text cap is not a concern here.
             "Baby Notes": {"rich_text": rich_text(recipe.baby_notes)},
+            # Comma-separated; what turns this dish into a dinner.
+            "Serve With": {"rich_text": rich_text(", ".join(recipe.serve_with))},
         }
 
     @staticmethod
@@ -134,6 +136,11 @@ class RecipeMapper:
             ),
             tags=read_multi_select(props.get("Tags")),
             baby_notes=read_rich_text(props.get("Baby Notes")) or None,
+            serve_with=[
+                item.strip()
+                for item in read_rich_text(props.get("Serve With")).split(",")
+                if item.strip()
+            ],
             ingredients=ingredients,
             modifications=mods,
             notion_page_id=page["id"],

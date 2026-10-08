@@ -70,12 +70,31 @@ class _DataSourceBacked:
         return {"type": "data_source_id", "data_source_id": self._ds}
 
 
+#: A page that fails to load is not a page that does not exist. Reading blocks
+#: is several requests per recipe, so a transient timeout is ordinary - and
+#: dropping the page silently means planning from an incomplete library without
+#: anyone noticing.
+_READ_ATTEMPTS = 3
+_RETRY_PAUSE_SECONDS = 1.5
+
+
+class SkippedPages(RuntimeError):
+    """Raised when too much of the library could not be read."""
+
+
 class NotionRecipeRepository(_DataSourceBacked):
 
     # -- read ------------------------------------------------------------
 
     def list_recipes(self, *, only_active: bool = True) -> list[Recipe]:
+        """Every recipe. Raises if a meaningful share could not be read.
+
+        Returning a short list quietly is the dangerous failure: the planner
+        would choose from whatever happened to load, and the only symptom is a
+        slightly worse plan.
+        """
         recipes: list[Recipe] = []
+        skipped: list[str] = []
         cursor = None
         while True:
             payload = {"data_source_id": self._ds, "page_size": 100}
@@ -87,11 +106,21 @@ class NotionRecipeRepository(_DataSourceBacked):
                 try:
                     recipes.append(self._hydrate(page))
                 except Exception:  # noqa: BLE001 - one bad row must not kill the run
-                    log.exception("skipping unparseable recipe page %s", page.get("id"))
+                    log.exception("skipping unreadable recipe page %s", page.get("id"))
+                    skipped.append(page.get("id", "?"))
 
             if not response.get("has_more"):
                 break
             cursor = response.get("next_cursor")
+
+        self.last_skipped = skipped
+        if skipped and len(skipped) > max(1, len(recipes) // 10):
+            raise SkippedPages(
+                f"{len(skipped)} of {len(recipes) + len(skipped)} recipe pages could not be "
+                f"read; refusing to plan from a partial library"
+            )
+        if skipped:
+            log.error("%d recipe page(s) skipped: %s", len(skipped), skipped)
         return recipes
 
     def get_recipe(self, recipe_id: str) -> Recipe | None:
@@ -111,11 +140,25 @@ class NotionRecipeRepository(_DataSourceBacked):
             mods=mappers.parse_modifications_callout(blocks),
         )
 
+    def _children(self, block_id: str) -> dict:
+        """One children request, retried - timeouts here are common and transient."""
+        import time
+
+        last: Exception | None = None
+        for attempt in range(_READ_ATTEMPTS):
+            try:
+                return self._client.blocks.children.list(block_id=block_id, page_size=100)
+            except Exception as exc:  # noqa: BLE001
+                last = exc
+                if attempt + 1 < _READ_ATTEMPTS:
+                    time.sleep(_RETRY_PAUSE_SECONDS * (attempt + 1))
+        raise last  # type: ignore[misc]
+
     def _blocks_with_children(self, block_id: str, depth: int = 0) -> list[dict]:
         """Fetch children, one level deep - enough for the callout's paragraphs."""
         if depth > 1:
             return []
-        response = self._client.blocks.children.list(block_id=block_id, page_size=100)
+        response = self._children(block_id)
         blocks = response.get("results", [])
         for block in blocks:
             if block.get("has_children"):

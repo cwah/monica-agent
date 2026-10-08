@@ -70,6 +70,7 @@ SCHEMAS: dict[str, dict] = {
         "Source Reviews": {"number": {}},
         "Tags": {"multi_select": {"options": []}},
         "Baby Notes": {"rich_text": {}},
+        "Serve With": {"rich_text": {}},
     },
     "Pantry": {
         "Name": {"title": {}},

@@ -38,6 +38,7 @@ log = logging.getLogger(__name__)
 
 BASE = "https://cooking.nytimes.com"
 NOTES_PATH = "/api/v2/recipes/{recipe_id}/private_notes"
+RECIPE_PATH = "/api/v2/users/me/recipes/{recipe_id}"
 TIMEOUT = 20
 
 
@@ -159,6 +160,30 @@ class NytCookingClient:
                     )
                 )
         return result
+
+    def average_rating(self, recipe_id: str) -> tuple[float, int] | None:
+        """The published reader average, as (stars, number of ratings).
+
+        The household rates nearly everything it keeps a 5, so their own stars
+        carry almost no signal; the public average actually separates recipes.
+        """
+        try:
+            response = self._client.get(RECIPE_PATH.format(recipe_id=recipe_id))
+        except httpx.HTTPError:
+            return None
+        if response.status_code != 200:
+            return None
+        try:
+            rating = (response.json() or {}).get("rating") or {}
+            stars, count = rating.get("value"), rating.get("total")
+        except ValueError:
+            return None
+        if stars is None or count is None:
+            return None
+        try:
+            return float(stars), int(count)
+        except (TypeError, ValueError):
+            return None
 
     def close(self) -> None:
         self._client.close()
