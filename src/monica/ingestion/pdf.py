@@ -51,6 +51,109 @@ Where text is illegible, write "ILLEGIBLE" in place of the uncertain part rather
 than guessing a plausible value."""
 
 
+#: PDF text extraction emits typographic ligatures as single code points, so a
+#: URL comes out as "thewoksoﬂife.com" and 404s. Undo them before reading URLs.
+LIGATURES = {
+    "\ufb00": "ff", "\ufb01": "fi", "\ufb02": "fl", "\ufb03": "ffi", "\ufb04": "ffl",
+    "\ufb05": "st", "\ufb06": "st",
+}
+
+#: Browsers print a recipe through a plugin whose URL is not the article.
+_PRINT_URL = re.compile(r"/(wprm_print|print|easyrecipe)", re.I)
+
+
+def unligature(text: str) -> str:
+    for glyph, plain in LIGATURES.items():
+        text = text.replace(glyph, plain)
+    return text
+
+
+#: A URL continuation line: no spaces, just the characters a path uses.
+_URL_TAIL = re.compile(r"^[A-Za-z0-9._~\-/%#?=&]+$")
+
+
+def _rejoin_wrapped_urls(text: str) -> str:
+    """Stitch URLs that a printed page broke across lines.
+
+    A footer URL wraps mid-path, so the extracted text holds
+    "https://site.com/takeout-" on one line and "chicken-broccoli/" on the next.
+    Taken literally that yields a truncated, dead link.
+    """
+    lines = text.splitlines()
+    out: list[str] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i].rstrip()
+        while (
+            re.search(r"https?://\S*[-/]$", line)
+            and i + 1 < len(lines)
+            and _URL_TAIL.match(lines[i + 1].strip())
+        ):
+            line += lines[i + 1].strip()
+            i += 1
+        out.append(line)
+        i += 1
+    return "\n".join(out)
+
+
+def extract_source_url(path: Path) -> str | None:
+    """The original article URL, from the header or footer a browser prints.
+
+    Printed pages carry two kinds of URL: the article and the print-plugin
+    endpoint (".../wprm_print/..."). Only the article is worth keeping - it is
+    where a human goes to re-read the recipe, and the only one with a useful
+    social preview image. A print URL is returned only when there is nothing
+    else, since a bad link beats no link.
+    """
+    text, _ = extract_text(path)
+    text = _rejoin_wrapped_urls(unligature(text))
+    candidates = [u.rstrip(".,);") for u in re.findall(r"https?://[^\s\)]+", text)]
+    articles = [u for u in candidates if not _PRINT_URL.search(u) and not u.endswith("#")]
+    if articles:
+        return articles[0]
+    # Strip the plugin segment: .../wprm_print/slug -> .../slug
+    for url in candidates:
+        cleaned = re.sub(r"/wprm_print(?=/)", "", url).rstrip("#")
+        if cleaned != url:
+            return cleaned
+    return candidates[0] if candidates else None
+
+
+def extract_cover_image(path: Path, *, min_bytes: int = 8_000) -> tuple[bytes, str, str] | None:
+    """The largest embedded image: (data, filename, media type).
+
+    A printed recipe page carries the dish photo plus site furniture - logos,
+    icons, author headshots. The dish photo is reliably the biggest, and the
+    size floor drops the furniture.
+    """
+    from pypdf import PdfReader
+
+    best = None
+    try:
+        reader = PdfReader(str(path))
+        for page in reader.pages:
+            try:
+                images = list(page.images)
+            except Exception:  # noqa: BLE001 - a single undecodable image is not fatal
+                continue
+            for image in images:
+                if len(image.data) < min_bytes:
+                    continue
+                if best is None or len(image.data) > len(best.data):
+                    best = image
+    except Exception:  # noqa: BLE001
+        log.exception("could not read images from %s", path)
+        return None
+
+    if best is None:
+        return None
+    name = (best.name or "cover.jpg").rsplit("/", 1)[-1]
+    suffix = name.rsplit(".", 1)[-1].lower() if "." in name else "jpg"
+    media = {"jpg": "image/jpeg", "jpeg": "image/jpeg", "png": "image/png",
+             "webp": "image/webp", "gif": "image/gif"}.get(suffix, "image/jpeg")
+    return best.data, name, media
+
+
 def extract_text(path: Path) -> tuple[str, int]:
     """Return (text, page_count). Empty text means no usable layer."""
     from pypdf import PdfReader

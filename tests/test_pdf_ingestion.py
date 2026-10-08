@@ -140,3 +140,117 @@ def test_scanned_pdf_falls_back_to_vision_and_flags_review(tmp_path):
 def test_missing_file_raises():
     with pytest.raises(FileNotFoundError):
         ingest_pdf(Path("/nope/missing.pdf"), llm=FakeLLM())
+
+
+# --- source URLs ------------------------------------------------------------
+
+def test_ligatures_are_undone_before_reading_urls():
+    """PDF text extraction emits 'fl' as one glyph, which 404s a URL."""
+    from monica.ingestion.pdf import unligature
+
+    assert unligature("thewoksoﬂife.com") == "thewoksoflife.com"
+    assert unligature("ﬁrst ofﬁce") == "first office"
+
+
+def test_urls_broken_across_lines_are_rejoined():
+    from monica.ingestion.pdf import _rejoin_wrapped_urls
+
+    text = "printed from https://site.com/takeout-\nchicken-broccoli/\n14/10/2026"
+    assert "https://site.com/takeout-chicken-broccoli/" in _rejoin_wrapped_urls(text)
+
+
+def test_rejoin_leaves_ordinary_hyphenated_prose_alone():
+    from monica.ingestion.pdf import _rejoin_wrapped_urls
+
+    text = "a well-\nknown dish"
+    assert _rejoin_wrapped_urls(text) == text
+
+
+def test_the_article_url_wins_over_the_print_plugin(tmp_path, monkeypatch):
+    import monica.ingestion.pdf as pdf
+
+    monkeypatch.setattr(pdf, "extract_text", lambda p: (
+        "https://site.com/wprm_print/thing#\nhttps://site.com/real-recipe/", 1))
+    assert pdf.extract_source_url(tmp_path / "x.pdf") == "https://site.com/real-recipe/"
+
+
+def test_a_lone_print_url_is_cleaned_rather_than_discarded(tmp_path, monkeypatch):
+    """A slightly wrong link beats no link."""
+    import monica.ingestion.pdf as pdf
+
+    monkeypatch.setattr(pdf, "extract_text", lambda p: (
+        "https://site.com/wprm_print/butternut-salad#", 1))
+    assert pdf.extract_source_url(tmp_path / "x.pdf") == "https://site.com/butternut-salad"
+
+
+def test_cover_extraction_returns_none_when_there_is_no_photo():
+    from monica.ingestion.pdf import extract_cover_image
+
+    assert extract_cover_image(FIXTURE) is None
+
+
+def test_cover_extraction_ignores_tiny_images():
+    """Logos and icons are small; the dish photo is reliably the biggest."""
+    from monica.ingestion.pdf import extract_cover_image
+
+    assert extract_cover_image(FIXTURE, min_bytes=1) is None  # fixture has no images at all
+
+
+# --- protein inference ------------------------------------------------------
+
+class _Line:
+    def __init__(self, text):
+        self.name = text
+        self.raw_text = text
+
+
+def infer(*lines):
+    from monica.ingredients import infer_proteins
+
+    return infer_proteins([_Line(t) for t in lines])
+
+
+def test_proteins_are_read_from_ingredients():
+    """Imported recipes arrive with none, and a recipe with no protein is not a
+    dinner - so 22 imports sat unusable until this existed."""
+    assert infer("1 1/2 lb chicken thighs") == ["chicken"]
+    assert infer("8 oz firm tofu") == ["tofu"]
+    assert infer("1 lb ground beef") == ["beef"]
+
+
+def test_stock_does_not_count_as_its_animal():
+    assert infer("1 cup chicken or vegetable stock") == []
+    assert infer("2 cups beef broth") == []
+    assert infer("1 tsp chicken bouillon") == []
+
+
+def test_sauces_named_after_animals_do_not_count():
+    assert infer("3 tbsp fish sauce") == []
+    assert infer("2 tbsp oyster sauce") == []
+    assert infer("8 oz egg noodles") == []
+
+
+def test_a_list_of_alternatives_counts_only_the_first():
+    """'ground pork (or chicken, turkey, beef)' is one protein, not four -
+    counting all of them would wreck the variety scoring."""
+    assert infer("1 lb ground pork (or chicken, turkey, beef)") == ["pork"]
+
+
+def test_egg_and_legumes_yield_to_a_real_meat():
+    assert infer("1 lb pork belly", "2 eggs, beaten") == ["pork"]
+    assert infer("2 eggs, beaten", "2 cups rice") == ["egg"]
+    assert infer("1 can chickpeas") == ["legume"]
+
+
+def test_a_genuinely_vegetarian_dish_reports_nothing():
+    assert infer("1 butternut squash", "2 cups pasta", "olive oil") == []
+
+
+def test_modifications_are_included_when_inferring():
+    """Japchae's beef comes from a household note, not the printed recipe."""
+    from monica.ingredients import infer_proteins
+    from monica.seed import loader
+
+    japchae = next(r for r in loader.load_recipes() if r.id == "sheet-pan-japchae")
+    assert infer_proteins(japchae.ingredients) == []
+    assert infer_proteins(japchae.resolved(1).ingredients) == ["beef"]

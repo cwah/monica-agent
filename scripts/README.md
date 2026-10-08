@@ -19,6 +19,8 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `review_feedback.py` | Notion comments | replies, with `--ack` | Notion token + comment permissions |
 | `log_cook.py` | Recipes + Meal Plans | Times Cooked, Cooked Ids, a comment | Notion token + plans db |
 | `sync_nyt.py` | NYT private notes | merges notes into Recipes | `MONICA_NYT_COOKIE` + Notion |
+| `import_pdfs.py` | a folder of PDFs | new Recipes rows + covers | Anthropic key + Notion |
+| `backfill_covers.py` | source pages | page covers, Source URL | Notion (NYT cookie helps) |
 
 `.env` keys:
 
@@ -166,6 +168,33 @@ on the feedback, not before.
 request per row.
 
 ---
+
+## Importing a folder of PDFs
+
+```bash
+.venv/bin/python scripts/import_pdfs.py recipes/ --dry-run
+.venv/bin/python scripts/import_pdfs.py recipes/ [--limit 5] [--force]
+```
+
+For each PDF: pulls the original article URL out of the printed header or footer
+(rejoining URLs the print broke across line wraps), parses the recipe from the
+text layer, infers protein and cuisine, uploads the dish photo as the page
+cover, and upserts.
+
+A PDF in your folder is a recipe you chose, so imports are marked **user
+vetted** — the rating floor exists to filter recipes the agent proposes, not
+ones you picked. Without this the imports are eligible for nothing.
+
+One LLM call per PDF, so dry-run first.
+
+```bash
+.venv/bin/python scripts/backfill_covers.py --dry-run
+.venv/bin/python scripts/backfill_covers.py
+```
+
+Repairs source URLs from the PDFs and gives any cover-less recipe the social
+preview image from its source page. Sites that refuse automated requests are
+skipped and reported.
 
 ## Adding recipes
 
