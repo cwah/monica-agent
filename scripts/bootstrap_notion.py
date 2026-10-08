@@ -90,6 +90,7 @@ SCHEMAS: dict[str, dict] = {
         "Rationale": {"rich_text": {}},
         "Recipe Ids": {"rich_text": {}},
         "Cook Days": {"rich_text": {}},
+        "Cooked Ids": {"rich_text": {}},
     },
     "Grocery List": {
         "Name": {"title": {}},

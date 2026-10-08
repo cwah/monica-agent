@@ -128,12 +128,19 @@ class NotionRecipeRepository(_DataSourceBacked):
 
         if existing and existing.notion_page_id:
             # Re-ingesting from source: update properties and the base ingredient
-            # blocks, but carry the human's modifications forward untouched.
+            # blocks, and MERGE modifications rather than picking a winner.
+            #
+            # Replacing would lose notes written in Notion; keeping Notion's
+            # would lose notes written in the NYT Cooking app, which is where
+            # this household writes notes for NYT recipes. Both are real, so
+            # both survive. Deduplication is on the note text.
             self._client.pages.update(page_id=existing.notion_page_id, properties=properties)
             recipe = recipe.model_copy(
                 update={
                     "notion_page_id": existing.notion_page_id,
-                    "modifications": existing.modifications or recipe.modifications,
+                    "modifications": _merge_modifications(
+                        existing.modifications, recipe.modifications
+                    ),
                 }
             )
             self._replace_modifications_callout(existing.notion_page_id, recipe)
@@ -152,6 +159,21 @@ class NotionRecipeRepository(_DataSourceBacked):
             ),
         )
         return recipe.model_copy(update={"notion_page_id": page["id"]})
+
+    def record_cook(self, recipe_id: str, *, rating: int | None = None) -> Recipe | None:
+        recipe = self.get_recipe(recipe_id)
+        if recipe is None or not recipe.notion_page_id:
+            return None
+        props: dict = {"Times Cooked": {"number": recipe.times_cooked + 1}}
+        if rating is not None:
+            props["User Rating"] = {"number": rating}
+        self._client.pages.update(page_id=recipe.notion_page_id, properties=props)
+        return recipe.model_copy(
+            update={
+                "times_cooked": recipe.times_cooked + 1,
+                "user_rating": rating if rating is not None else recipe.user_rating,
+            }
+        )
 
     def _replace_modifications_callout(self, page_id: str, recipe: Recipe) -> None:
         """Delete the old callout and append a fresh one. Never edits siblings."""
@@ -328,6 +350,28 @@ class NotionPlanRepository:
             )
         return rows
 
+    def confirm_cook(self, week_start: date, recipe_id: str) -> None:
+        rows = self._rows_for_week(self._plans, week_start)
+        if not rows:
+            raise LookupError(f"no plan found for the week of {week_start}")
+        page = rows[0]
+        current = [
+            i for i in mappers.read_rich_text(page["properties"].get("Cooked Ids")).split(",") if i
+        ]
+        if recipe_id not in current:
+            current.append(recipe_id)
+        self._client.pages.update(
+            page_id=page["id"],
+            properties={"Cooked Ids": {"rich_text": mappers.rich_text(",".join(current))}},
+        )
+
+    def cooked_this_week(self, week_start: date) -> list[str]:
+        rows = self._rows_for_week(self._plans, week_start)
+        if not rows:
+            return []
+        raw = mappers.read_rich_text(rows[0]["properties"].get("Cooked Ids"))
+        return [i for i in raw.split(",") if i]
+
     def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
         earliest = before - timedelta(days=days)
         response = self._client.data_sources.query(
@@ -383,6 +427,31 @@ class NotionPlanRepository:
                     },
                 )
         return grocery
+
+
+def _normalise(text: str) -> str:
+    return " ".join(text.split()).strip().lower()
+
+
+def _merge_modifications(existing, incoming):
+    """Union of both sides, deduplicated on note text, existing order first.
+
+    Notes carrying structure (added or removed ingredients) win over a plain
+    text copy of the same note, since the structured version is what actually
+    changes the shopping list.
+    """
+    merged = list(existing)
+    by_text = {_normalise(m.note): i for i, m in enumerate(merged)}
+
+    for mod in incoming:
+        key = _normalise(mod.note)
+        if key in by_text:
+            seen = merged[by_text[key]]
+            if mod.is_structural and not seen.is_structural:
+                merged[by_text[key]] = mod
+            continue
+        merged.append(mod)
+    return merged
 
 
 def _read_date(prop: dict | None) -> date | None:

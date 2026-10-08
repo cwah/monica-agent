@@ -30,6 +30,17 @@ class InMemoryRecipeRepository:
     def get_recipe(self, recipe_id: str) -> Recipe | None:
         return self._recipes.get(recipe_id)
 
+    def record_cook(self, recipe_id: str, *, rating: int | None = None) -> Recipe | None:
+        recipe = self._recipes.get(recipe_id)
+        if recipe is None:
+            return None
+        updated = recipe.model_copy(update={
+            "times_cooked": recipe.times_cooked + 1,
+            "user_rating": rating if rating is not None else recipe.user_rating,
+        })
+        self._recipes[recipe_id] = updated
+        return updated
+
     def upsert_recipe(self, recipe: Recipe) -> Recipe:
         existing = self._recipes.get(recipe.id)
         if existing is not None:
@@ -67,11 +78,18 @@ class InMemoryPlanRepository:
     def __init__(self, plans: list[MealPlan] | None = None) -> None:
         self.plans: list[MealPlan] = list(plans or [])
         self.lists: list[GroceryList] = []
+        self.cooked: dict[date, set[str]] = {}
 
     def save_plan(self, plan: MealPlan) -> MealPlan:
         self.plans = [p for p in self.plans if p.week_start != plan.week_start]
         self.plans.append(plan)
         return plan
+
+    def confirm_cook(self, week_start: date, recipe_id: str) -> None:
+        self.cooked.setdefault(week_start, set()).add(recipe_id)
+
+    def cooked_this_week(self, week_start: date) -> list[str]:
+        return sorted(self.cooked.get(week_start, set()))
 
     def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
         earliest = before - timedelta(days=days)
