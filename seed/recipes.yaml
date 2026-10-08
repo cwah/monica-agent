@@ -192,7 +192,10 @@ recipes:
     seasons: [summer, fall]
     reheat_quality: good
     user_vetted: true
-    tags: [lunch]
+    tags: []
+    # A main, not a lunch dish - it just needs a carb alongside. Bread comes
+    # from the bakery and is never ordered; pita is already a recurring buy.
+    serve_with: [crusty bread, whole wheat pita]
     ingredients:
       - { raw: "3 tablespoons cashew or peanut butter", name: cashew butter, amount: 3, unit: tbsp, category: pantry }
       - { raw: "1/4 cup fresh lemon juice", name: lemons, amount: 2, unit: count, category: produce }

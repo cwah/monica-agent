@@ -173,20 +173,28 @@ def _rank(card: ScoreCard, recipe: Recipe) -> tuple:
 
 
 def _is_complete_meal(recipe: Recipe) -> bool:
-    """Protein + vegetable + carbohydrate in one dish.
+    """Protein + vegetable + carbohydrate, counting what it is served with.
 
-    Heuristic on ingredient categories; a recipe can override by tagging itself
-    'complete_meal'.
+    "In one dish" was too strict: a chicken salad with bread alongside is
+    dinner, and refusing to count the bread made a perfectly good main look like
+    lunch. A recipe can satisfy this three ways - tag itself `complete_meal`,
+    carry a carbohydrate in its own ingredients, or name one in `serve_with`.
     """
     if "complete_meal" in recipe.tags:
         return True
     has_protein = any(p is not Protein.NONE for p in recipe.proteins)
-    names = " ".join(i.key for i in recipe.ingredients)
-    has_carb = any(
+    if not has_protein:
+        return False
+
+    names = " ".join(i.key for i in recipe.ingredients) + " " + " ".join(recipe.serve_with).lower()
+    return any(
         token in names
-        for token in ("rice", "noodle", "potato", "pasta", "gnocchi", "bean", "chickpea", "tortilla")
+        for token in (
+            "rice", "noodle", "potato", "pasta", "gnocchi", "bean", "chickpea",
+            "tortilla", "bread", "pita", "bun", "roll", "couscous", "barley",
+            "quinoa", "polenta", "farro",
+        )
     )
-    return has_protein and has_carb
 
 
 def _choose_cook_days(week_start: date, loads: list[DayLoad], count: int) -> list[date]:

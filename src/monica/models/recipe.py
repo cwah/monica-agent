@@ -138,6 +138,13 @@ class Recipe(BaseModel):
         default=None, description="What the infant can eat, and when to pull their portion"
     )
 
+    #: Accompaniments that turn this into a dinner. A dish can be a perfectly
+    #: good main and still need a carb alongside - a chicken salad with bread is
+    #: dinner; the same salad alone is lunch. Listing it here makes the dish a
+    #: complete meal for planning, puts the accompaniment on the shopping list,
+    #: and prints it on the plan so it is not forgotten at the table.
+    serve_with: list[str] = Field(default_factory=list)
+
     modifications: list[HouseholdModification] = Field(default_factory=list)
 
     notion_page_id: str | None = None
@@ -225,6 +232,8 @@ class Recipe(BaseModel):
                 stamp = f" ({mod.recorded_at})" if mod.recorded_at else ""
                 parts.append(f"- {mod.note}{stamp}")
 
+        if self.serve_with:
+            parts += ["", f"Serve with: {', '.join(self.serve_with)}"]
         if self.baby_notes:
             parts += ["", f"## Infant portion\n{self.baby_notes}"]
         return "\n".join(parts)

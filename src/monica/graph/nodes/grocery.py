@@ -31,6 +31,7 @@ from ...models import (
     ResolvedRecipe,
     sum_quantities,
 )
+from ...ingestion.normalize import categorize
 from ...ingredients import is_specialty
 from ..state import PlanningState, TraceEvent
 
@@ -118,6 +119,22 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                 continue
             resolved.append((recipe.resolved(session.scale), session.day))
 
+        # Accompaniments are part of the shop even though they are not recipe
+        # ingredients - the bread that makes a salad into dinner still has to be
+        # bought, or remembered as deliberately not bought.
+        accompaniments: dict[str, dict] = {}
+        for session in plan.cook_sessions:
+            recipe = lookup.get(session.recipe_id)
+            if recipe is None:
+                continue
+            for item in recipe.serve_with:
+                entry = accompaniments.setdefault(
+                    item.strip().lower(),
+                    {"name": item, "recipes": [], "day": session.day},
+                )
+                entry["recipes"].append(recipe.title)
+                entry["day"] = min(entry["day"], session.day)
+
         # 2. aggregate ---------------------------------------------------
         groups = _aggregate(resolved)
 
@@ -156,6 +173,24 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                         note="units could not be merged" if len(combined) > 1 else "",
                     )
                 )
+
+        for key, entry in accompaniments.items():
+            if any(term in key for term in never):
+                excluded.append(f"{entry['name']} - on the never-order list (serve alongside anyway)")
+                continue
+            if pantry.is_assumed_staple(key):
+                excluded.append(f"{entry['name']} - assumed on hand")
+                continue
+            lines.append(
+                GroceryLine(
+                    name=entry["name"],
+                    quantity=Quantity.unspecified(),
+                    category=categorize(entry["name"]),
+                    needed_for=sorted(set(entry["recipes"])),
+                    note="to serve alongside",
+                )
+            )
+            groups.setdefault(entry["name"], {"name": entry["name"], "earliest_cook": entry["day"]})
 
         # staple cadence lines
         for staple in pantry.due_staples(plan.week_start):
