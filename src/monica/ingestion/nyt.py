@@ -28,6 +28,8 @@ import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timezone
 
+import html as html_mod
+
 import httpx
 
 from ..models.recipe import HouseholdModification
@@ -61,6 +63,22 @@ def recipe_id_from_url(url: str | None) -> str | None:
     return match.group(1) if match else None
 
 
+def to_plain_text(body: str) -> str:
+    """Note bodies come back as HTML fragments.
+
+    Line breaks are <br>, and links are anchors whose text is usually the URL
+    itself. Leaving the markup in means the same note stored as plain text in
+    Notion looks like a different note, and gets duplicated on every sync.
+    """
+    text = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
+    text = re.sub(r"</p>\s*<p>", "\n\n", text, flags=re.I)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_mod.unescape(text)
+    # Collapse runs of blank lines, keep single breaks.
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return "\n".join(line.rstrip() for line in text.splitlines()).strip()
+
+
 def _to_date(value) -> date | None:
     """created_at is epoch milliseconds."""
     try:
@@ -69,20 +87,35 @@ def _to_date(value) -> date | None:
         return None
 
 
+def cookie_header(cookie: str) -> str:
+    """Accept either a bare NYT-S value or a complete Cookie header.
+
+    Testing for "=" is not good enough: an NYT-S value is base64 and routinely
+    contains padding, so a bare token was being sent as a whole header with no
+    cookie name, producing a 403 that looks exactly like an expired session.
+    A real header either names a cookie or separates several with ";".
+    """
+    value = cookie.strip()
+    if ";" in value or value.lower().startswith("nyt-s="):
+        return value
+    return f"NYT-S={value}"
+
+
 class NytCookingClient:
     def __init__(self, cookie: str, *, client: httpx.Client | None = None) -> None:
         if not cookie or not cookie.strip():
             raise NotAuthenticated("no NYT cookie configured (MONICA_NYT_COOKIE)")
-        # Accept either a bare NYT-S value or a full Cookie header.
-        header = cookie if "=" in cookie else f"NYT-S={cookie}"
         self._client = client or httpx.Client(
             base_url=BASE,
             timeout=TIMEOUT,
             follow_redirects=True,
             headers={
-                "Cookie": header,
+                "Cookie": cookie_header(cookie),
                 "Accept": "application/json",
-                # Identifies this tool rather than impersonating a browser.
+                # The API refuses requests with no Referer - a generic one from
+                # the site is enough. Nothing here impersonates a browser; the
+                # user agent says plainly what this is.
+                "Referer": BASE + "/",
                 "User-Agent": "Monica/0.1 (personal meal planner)",
             },
         )
@@ -116,7 +149,7 @@ class NytCookingClient:
 
         result.fetched = True
         for note in payload:
-            body = (note.get("body") or "").strip()
+            body = to_plain_text(note.get("body") or "")
             if body:
                 result.notes.append(
                     HouseholdModification(

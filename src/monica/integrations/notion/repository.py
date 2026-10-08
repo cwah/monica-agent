@@ -19,6 +19,8 @@ you, so each repository resolves its data source once on first use.
 from __future__ import annotations
 
 import logging
+import re
+import unicodedata
 from datetime import date, timedelta
 
 from ...models import (
@@ -430,7 +432,26 @@ class NotionPlanRepository:
 
 
 def _normalise(text: str) -> str:
-    return " ".join(text.split()).strip().lower()
+    """Comparison key for deduplicating notes across sources.
+
+    The same note arrives shaped differently depending on where it came from:
+    NYT's API uses <br> line breaks, while the Notion callout round-trips as a
+    single run-on line. Whitespace is therefore not meaningful here, and
+    ignoring it entirely is what stops a sync re-adding notes it already has.
+    """
+    folded = unicodedata.normalize("NFKC", text)
+    for glyph, plain in _FRACTIONS.items():
+        folded = folded.replace(glyph, plain)
+    # Punctuation also varies - straight vs curly quotes, "1/2" vs "1 / 2" -
+    # and none of it distinguishes two genuinely different notes.
+    return re.sub(r"[^0-9a-z]", "", folded.lower())
+
+
+#: NFKC leaves vulgar fractions as "1<U+2044>2"; recipes write them both ways.
+_FRACTIONS = {
+    "\u00bd": "1/2", "\u2153": "1/3", "\u2154": "2/3", "\u00bc": "1/4",
+    "\u00be": "3/4", "\u215b": "1/8", "\u2044": "/",
+}
 
 
 def _merge_modifications(existing, incoming):
@@ -440,8 +461,19 @@ def _merge_modifications(existing, incoming):
     text copy of the same note, since the structured version is what actually
     changes the shopping list.
     """
-    merged = list(existing)
-    by_text = {_normalise(m.note): i for i, m in enumerate(merged)}
+    # Deduplicate the existing side too, not just incoming against it. Earlier
+    # merges ran before notes round-tripped cleanly, so some pages accumulated
+    # copies of the same note; healing them on write beats a one-off repair.
+    merged: list = []
+    by_text: dict[str, int] = {}
+    for mod in existing:
+        key = _normalise(mod.note)
+        if key in by_text:
+            if mod.is_structural and not merged[by_text[key]].is_structural:
+                merged[by_text[key]] = mod
+            continue
+        by_text[key] = len(merged)
+        merged.append(mod)
 
     for mod in incoming:
         key = _normalise(mod.note)
