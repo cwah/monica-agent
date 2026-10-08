@@ -71,6 +71,25 @@ class _DataSources:
         return {"results": rows, "has_more": False, "next_cursor": None}
 
 
+def _echo_plain_text(properties: dict) -> dict:
+    """Notion returns `plain_text` on every rich-text item; writers send `text`.
+
+    The fake has to do the same or readers silently see empty strings - which is
+    exactly the bug this file exists to catch.
+    """
+    out = {}
+    for key, value in properties.items():
+        if isinstance(value, dict) and "rich_text" in value:
+            items = [
+                {**item, "plain_text": item.get("plain_text", item.get("text", {}).get("content", ""))}
+                for item in value["rich_text"]
+            ]
+            out[key] = {"rich_text": items}
+        else:
+            out[key] = value
+    return out
+
+
 class _Pages:
     def __init__(self, parent):
         self._p = parent
@@ -81,7 +100,7 @@ class _Pages:
         self._p.store[pid] = {
             "id": pid,
             "_ds": parent["data_source_id"],
-            "properties": dict(properties),
+            "properties": _echo_plain_text(properties),
             "archived": False,
         }
         self._p.blocks_by_page[pid] = list(children or [])
@@ -90,7 +109,7 @@ class _Pages:
     def update(self, page_id, properties=None, archived=None, **kw):
         page = self._p.store[page_id]
         if properties:
-            page["properties"].update(properties)
+            page["properties"].update(_echo_plain_text(properties))
         if archived is not None:
             page["archived"] = archived
         return page
@@ -219,3 +238,90 @@ def test_pre_existing_duplicates_are_collapsed(wired):
 
     repo.save_plan(make_plan())
     assert len(client.live(plans_ds)) == 1
+
+
+# --- modification merging ---------------------------------------------------
+
+def test_merge_keeps_notes_from_both_sides():
+    """Notes are written in two places; a re-sync must not pick a winner.
+
+    NYT recipes get their notes in the Cooking app, other recipes get them in
+    Notion. Replacing loses one set, keeping Notion's loses the other.
+    """
+    from monica.integrations.notion.repository import _merge_modifications
+    from monica.models.recipe import HouseholdModification as M
+
+    in_notion = [M(note="Serve with extra lime", source="notion")]
+    from_nyt = [M(note="Use 1 lb beef when doubling", source="nyt_private_note")]
+
+    merged = _merge_modifications(in_notion, from_nyt)
+    assert [m.note for m in merged] == ["Serve with extra lime", "Use 1 lb beef when doubling"]
+
+
+def test_merge_deduplicates_on_text_ignoring_whitespace():
+    from monica.integrations.notion.repository import _merge_modifications
+    from monica.models.recipe import HouseholdModification as M
+
+    merged = _merge_modifications(
+        [M(note="Roast the zucchini in parallel.")],
+        [M(note="  Roast  the zucchini   in parallel. ")],
+    )
+    assert len(merged) == 1
+
+
+def test_structured_note_replaces_a_plain_copy_of_itself():
+    """The Notion callout round-trips as text only; the seed version carries
+    the ingredient changes. On a tie the one that moves the shopping list wins."""
+    from monica.integrations.notion.repository import _merge_modifications
+    from monica.models import Ingredient, Quantity, Unit
+    from monica.models.recipe import HouseholdModification as M
+
+    flat = M(note="Added beef", source="notion")
+    structured = M(
+        note="Added beef",
+        source="nyt_private_note",
+        add_ingredients=[Ingredient(raw_text="1/2 lb stew beef", name="stew beef",
+                                    quantity=Quantity.of("0.5", Unit.POUND))],
+    )
+    merged = _merge_modifications([flat], [structured])
+    assert len(merged) == 1
+    assert merged[0].is_structural
+
+
+# --- cook confirmation ------------------------------------------------------
+
+def test_cooked_is_tracked_separately_from_planned(wired):
+    """Planning a meal is not evidence it was eaten."""
+    repo, _, _, _ = wired
+    repo.save_plan(make_plan())
+    assert repo.cooked_this_week(WEEK) == []
+
+    repo.confirm_cook(WEEK, "r1")
+    assert repo.cooked_this_week(WEEK) == ["r1"]
+
+
+def test_confirming_twice_does_not_duplicate(wired):
+    repo, _, _, _ = wired
+    repo.save_plan(make_plan())
+    repo.confirm_cook(WEEK, "r1")
+    repo.confirm_cook(WEEK, "r1")
+    assert repo.cooked_this_week(WEEK) == ["r1"]
+
+
+def test_confirming_a_week_with_no_plan_is_an_error(wired):
+    repo, _, _, _ = wired
+    with pytest.raises(LookupError):
+        repo.confirm_cook(WEEK, "r1")
+
+
+def test_record_cook_increments_and_can_set_a_rating():
+    from monica.integrations.memory import InMemoryRecipeRepository
+    from monica.seed import loader
+
+    repo = InMemoryRecipeRepository(loader.load_recipes())
+    before = repo.get_recipe("japanese-ground-beef-curry").times_cooked
+
+    after = repo.record_cook("japanese-ground-beef-curry", rating=4)
+    assert after.times_cooked == before + 1
+    assert after.user_rating == 4
+    assert repo.get_recipe("japanese-ground-beef-curry").times_cooked == before + 1

@@ -204,10 +204,40 @@ def test_never_order_list_is_honoured(state):
     assert not any("bread" == line.name for line in state["grocery_list"].all_lines)
 
 
-def test_unmergeable_units_are_flagged_for_review(state):
-    """Garlic arrives as both cloves and heads; the system must not guess."""
-    review = state["grocery_list"].review_needed
-    assert any(line.name == "garlic" for line in review)
+def test_unmergeable_units_are_flagged_for_review():
+    """Garlic as both cloves and heads must be surfaced, never guessed at.
+
+    Built from an explicit pair of recipes rather than whatever the planner
+    happens to choose - otherwise the test silently stops exercising the
+    conflict the moment scoring changes.
+    """
+    from datetime import timedelta
+
+    from monica.graph.nodes.grocery import build_grocery_node
+    from monica.graph.state import initial_state
+    from monica.models import CookSession, MealPlan
+    from monica.seed import loader
+
+    recipes = {r.id: r for r in loader.load_recipes()}
+    cloves = recipes["japanese-ground-beef-curry"]   # garlic in cloves
+    heads = recipes["citrus-soy-chicken-ramen"]      # garlic in heads
+    assert {i.quantity.unit.value for i in cloves.ingredients if i.key == "garlic"} == {"clove"}
+    assert {i.quantity.unit.value for i in heads.ingredients if i.key == "garlic"} == {"head"}
+
+    plan = MealPlan(week_start=WEEK, cook_sessions=[
+        CookSession(day=WEEK, recipe_id=cloves.id, covers=[WEEK]),
+        CookSession(day=WEEK + timedelta(days=2), recipe_id=heads.id,
+                    covers=[WEEK + timedelta(days=2)]),
+    ])
+    plan.rebuild_meals()
+    st = initial_state(WEEK, loader.load_household())
+    st.update({"plan": plan, "pantry": loader.load_pantry(WEEK),
+               "candidate_recipes": list(recipes.values())})
+
+    grocery = build_grocery_node()(st)["grocery_list"]
+    flagged = [line for line in grocery.review_needed if line.name == "garlic"]
+    assert flagged, "garlic in two incompatible units should be flagged"
+    assert {line.quantity.unit.value for line in flagged} == {"clove", "head"}
 
 
 def test_every_line_traces_back_to_a_source(state):

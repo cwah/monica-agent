@@ -17,6 +17,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `push_seed.py` | seed YAML | Recipes + Pantry rows | Notion token + db ids |
 | `add_recipe.py` | a PDF or URL | Recipes row, with `--save` | Anthropic key; Notion to save |
 | `review_feedback.py` | Notion comments | replies, with `--ack` | Notion token + comment permissions |
+| `log_cook.py` | Recipes + Meal Plans | Times Cooked, Cooked Ids, a comment | Notion token + plans db |
 
 `.env` keys:
 
@@ -98,6 +99,21 @@ output is usually the exclusion reasons.
 
 `--notion` is slow (roughly 45 API calls per week planned) because every
 recipe's blocks are fetched to read ingredients and modifications.
+
+### Confirm what you actually cooked
+
+```bash
+.venv/bin/python scripts/log_cook.py --list
+.venv/bin/python scripts/log_cook.py japchae --rating 4 --note "Too salty, halve the soy."
+```
+
+Planned and cooked are different facts. The planner reads *plans* to avoid
+proposing the same week twice, which is right for rotation — but only you can
+say a meal happened. Until this is run, `Times Cooked` is whatever NYT Cooking
+reported once and never changes.
+
+`--note` leaves a Notion comment, so it lands in the same review queue as any
+other feedback.
 
 ### Act on your comments
 

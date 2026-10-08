@@ -99,6 +99,11 @@ recipes:
       - { raw: "2 limes, cut in half", name: limes, amount: 2, unit: count, category: produce }
       - { raw: "2 lemons, cut in half", name: lemons, amount: 2, unit: count, category: produce }
       - { raw: "Sesame seeds or toasted sesame oil, for serving", name: sesame seeds, category: pantry, assumed_staple: true }
+    modifications:
+      - note: >-
+          Typically we add veggies like baby bok choy (not always available at Whole Foods), baby broccoli, or something else, to make this a more complete meal. When making a double batch with leftovers, the noodles should be always made the day of (not refrigerated or frozen).
+        recorded_at: 2026-09-23
+        source: nyt_private_note
 
   - id: japanese-ground-beef-curry
     title: Japanese Ground Beef Curry
@@ -145,6 +150,8 @@ recipes:
     seasons: [fall, winter, spring]
     reheat_quality: good
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     tags: [complete_meal]
     baby_notes: Chickpeas mashed, plus wilted spinach. Skip the sausage - too salty.
     ingredients:
@@ -192,6 +199,8 @@ recipes:
     seasons: [summer, fall]
     reheat_quality: good
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     tags: []
     # A main, not a lunch dish - it just needs a carb alongside. Bread comes
     # from the bakery and is never ordered; pita is already a recurring buy.
@@ -231,6 +240,8 @@ recipes:
     seasons: [fall, winter, spring]
     reheat_quality: good
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     tags: [complete_meal]
     ingredients:
       - { raw: "1 1/2 pounds chicken thighs and drumsticks", name: chicken thighs, amount: 1.5, unit: lb, category: meat }
@@ -244,6 +255,15 @@ recipes:
       - { raw: "2 ounces baby arugula", name: baby arugula, amount: 2, unit: oz, category: produce }
       - { raw: "Chopped fresh dill", name: fresh dill, amount: 1, unit: bunch, category: produce }
       - { raw: "1/2 lemon, zested", name: lemons, amount: 1, unit: count, category: produce }
+    modifications:
+      - note: >-
+          To taste even better: cut potatoes into wedges/eighths and start roasting 10 min before chicken for crispy potatoes. Add dill and lemon juice to the yogurt dressing. Can opt to put arugula (or spinach) under the potatoes/chicken when plating so they wilt, and won't be soggy as leftovers. For extra flavor, can marinade chicken overnight (but not the potatoes).
+        recorded_at: 2026-08-08
+        source: nyt_private_note
+      - note: >-
+          Used one 3-lb bag of small yellow potatoes. Next time can 1.5-2x chicken (used 2 1.3 lb packs of thighs, would add a third). Sriracha was fine but think it'd be even better with harissa. Used Whole Foods almondmilk yogurt.
+        recorded_at: 2026-08-08
+        source: nyt_private_note
 
   - id: chile-garlic-steak-zucchini
     title: Chile-Garlic Steak and Zucchini
@@ -258,6 +278,8 @@ recipes:
     seasons: [summer]
     reheat_quality: acceptable
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "2 garlic cloves, minced", name: garlic, amount: 2, unit: clove, category: produce }
       - { raw: "1 teaspoon crushed red pepper", name: crushed red pepper, amount: 1, unit: tsp, category: pantry, assumed_staple: true }
@@ -285,6 +307,8 @@ recipes:
     seasons: [summer]
     reheat_quality: acceptable
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "1/4 cup lime juice (from 2 limes)", name: limes, amount: 2, unit: count, category: produce }
       - { raw: "2 tablespoons brown sugar", name: dark brown sugar, amount: 2, unit: tbsp, category: pantry, assumed_staple: true }
@@ -315,6 +339,8 @@ recipes:
     seasons: [summer]
     reheat_quality: acceptable
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "4 cups fresh corn kernels (from 4 large cobs)", name: corn, amount: 4, unit: count, category: produce }
       - { raw: "2 (15-ounce) cans black beans, rinsed", name: canned black beans, amount: 2, unit: can, category: pantry }
@@ -355,6 +381,8 @@ recipes:
     seasons: [summer]
     reheat_quality: poor
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "4 tablespoons extra virgin olive oil", name: olive oil, amount: 4, unit: tbsp, category: pantry, assumed_staple: true }
       - { raw: "1 1/2 to 2 pounds salmon fillet", name: salmon fillet, amount: 2, unit: lb, category: seafood }
@@ -398,6 +426,8 @@ recipes:
     seasons: [summer]
     reheat_quality: poor
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "4 cups fresh corn kernels (from about 4 ears)", name: corn, amount: 4, unit: count, category: produce }
       - { raw: "4 (6- to 8-ounce) skin-on salmon fillets", name: salmon fillet, amount: 2, unit: lb, category: seafood }
@@ -418,6 +448,8 @@ recipes:
     seasons: [summer, fall]
     reheat_quality: poor
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "2 (15- to 16-ounce) cans white beans", name: canned white beans, amount: 2, unit: can, category: pantry }
       - { raw: "1 pint cherry or grape tomatoes, halved", name: cherry tomatoes, amount: 1, unit: package, category: produce }
@@ -438,6 +470,8 @@ recipes:
     seasons: [spring, fall]
     reheat_quality: poor
     user_vetted: true
+    user_rating: 5
+    times_cooked: 1
     ingredients:
       - { raw: "4 (6-ounce) skin-on salmon or trout fillets", name: salmon fillet, amount: 1.5, unit: lb, category: seafood }
       - { raw: "1/4 cup extra-virgin olive oil", name: olive oil, amount: 0.25, unit: cup, category: pantry, assumed_staple: true }

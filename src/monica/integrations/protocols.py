@@ -37,6 +37,15 @@ class RecipeRepository(Protocol):
         """Create or update. Must preserve the Household Modifications block."""
         ...
 
+    def record_cook(self, recipe_id: str, *, rating: int | None = None) -> Recipe | None:
+        """Increment times_cooked, optionally set the household's rating.
+
+        times_cooked is only meaningful if something maintains it. Imported from
+        NYT it is a one-off snapshot of "has been cooked at least once"; this is
+        what turns it into a count.
+        """
+        ...
+
 
 @runtime_checkable
 class PantryRepository(Protocol):
@@ -57,6 +66,15 @@ class PlanRepository(Protocol):
     def save_plan(self, plan: MealPlan) -> MealPlan: ...
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList: ...
+
+    def confirm_cook(self, week_start: date, recipe_id: str) -> None:
+        """Mark a planned recipe as actually cooked.
+
+        Planned and cooked are different facts. The recency penalty and cadence
+        rules read plans, which is the right signal for "don't propose this
+        again next week", but only a human can say a meal actually happened.
+        """
+        ...
 
     def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
         """(cook_date, recipe_id) for the `days` before `before`.
