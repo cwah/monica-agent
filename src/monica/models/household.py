@@ -15,6 +15,14 @@ from pydantic import BaseModel, Field
 from .enums import Cuisine, Protein, RuleKind, Severity
 
 
+#: Saturday and Sunday. date.weekday() is Mon=0 .. Sun=6.
+WEEKEND_WEEKDAYS = frozenset({5, 6})
+
+
+def _is_weekend(day: date) -> bool:
+    return day.weekday() in WEEKEND_WEEKDAYS
+
+
 class DietaryRule(BaseModel):
     """A constraint the guardrail node enforces.
 
@@ -84,9 +92,13 @@ class HouseholdProfile(BaseModel):
 
     # -- preferences -----------------------------------------------------
     preferred_cuisines: list[Cuisine] = Field(default_factory=list)
-    #: Ceiling on Recipe.effort_minutes - hands-on time where a human has
-    #: recorded it, elapsed time otherwise.
+    #: The effort a dish should ideally take on any day. Dishes at or under
+    #: this are rewarded; it is a preference, not a ceiling.
     max_effort_minutes: int = 30
+    #: Hard ceilings by kind of day. A long braise is a fine Saturday project
+    #: and a bad Tuesday, so the limit depends on which evening it lands on.
+    weeknight_effort_limit: int = 45
+    weekend_effort_limit: int = 120
     prefer_single_vessel: bool = True
     require_complete_meal: bool = Field(
         default=True, description="Protein + vegetable + carbohydrate in one dish"
@@ -101,6 +113,10 @@ class HouseholdProfile(BaseModel):
 
     #: Items never ordered, whatever a recipe says (e.g. bread from a bakery).
     never_order: list[str] = Field(default_factory=list)
+
+    def effort_limit_for(self, day: date) -> int:
+        """The longest cook this day can absorb, before calendar load."""
+        return self.weekend_effort_limit if _is_weekend(day) else self.weeknight_effort_limit
 
     @property
     def dinners_per_week(self) -> int:

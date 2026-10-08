@@ -127,6 +127,15 @@ stocked by a Whole Foods. They are tagged, listed under a separate *Stock up*
 heading, and never counted against a recipe — a dish should not look expensive
 to cook because it needs a sauce you already own.
 
+**How long a dish may take depends on which evening it is.** Over 45 minutes is
+a weekend project, not a Tuesday, so the ceiling comes from the kind of day —
+`weeknight_effort_limit` and `weekend_effort_limit` in `household.yaml` — and
+calendar load can only narrow it further. A free Saturday keeps its long
+allowance; a Saturday with an all-day commitment does not. Scoring makes a long
+cook on a weeknight very unlikely, and a hard guardrail catches the case where
+the eligible pool left no alternative, so you find out when the plan is made
+rather than at 7pm on a Tuesday.
+
 **Time estimates are honest about what is known.** Recipe sites publish prep
 time, which is pre-cooking chopping, and no site publishes hands-on time.
 Mapping prep time onto "active minutes" produced absurdities — 5 minutes for a

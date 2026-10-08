@@ -225,11 +225,41 @@ def check_coverage(
         )
 
 
+def check_effort_fits_the_day(
+    plan: MealPlan, recipes: dict[str, Recipe], household: HouseholdProfile
+) -> Iterator[RuleViolation]:
+    """A long cook must not land on a weeknight.
+
+    Scoring already makes this very unlikely; this catches the case where the
+    eligible pool left no alternative, so the human sees it rather than
+    discovering it at 7pm on a Tuesday.
+    """
+    for session in plan.cook_sessions:
+        recipe = recipes.get(session.recipe_id)
+        if recipe is None:
+            continue
+        limit = household.effort_limit_for(session.day)
+        if recipe.effort_minutes > limit:
+            kind = "weekend" if session.day.weekday() in (5, 6) else "weeknight"
+            yield RuleViolation(
+                rule_id="effort_fits_the_day",
+                severity=Severity.HARD,
+                message=(
+                    f"{recipe.title} needs {recipe.effort_minutes} min on "
+                    f"{session.day:%A}, over the {kind} limit of {limit}"
+                ),
+                recipe_id=recipe.id,
+                day=session.day,
+                suggestion="Move it to a weekend, or pick something quicker.",
+            )
+
+
 ALL_CHECKS = (
     check_exclusions,
     check_cadence,
     check_protein_variety,
     check_leftover_viability,
+    check_effort_fits_the_day,
     check_coverage,
 )
 
