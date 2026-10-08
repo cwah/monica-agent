@@ -87,6 +87,133 @@ SPECIALTY: frozenset[str] = frozenset({
 })
 
 
+#: Words that name a protein, and which protein they name.
+_PROTEIN_WORDS: dict[str, str] = {
+    "chicken": "chicken", "turkey": "turkey",
+    "beef": "beef", "steak": "beef", "chuck": "beef", "brisket": "beef",
+    "pork": "pork", "bacon": "pork", "pancetta": "pork", "prosciutto": "pork",
+    "ham": "pork", "sausage": "pork", "chorizo": "pork", "lap cheong": "pork",
+    "salmon": "fish", "cod": "fish", "tuna": "fish", "trout": "fish",
+    "halibut": "fish", "tilapia": "fish", "snapper": "fish",
+    "shrimp": "shellfish", "prawn": "shellfish", "crab": "shellfish",
+    "scallop": "shellfish", "clam": "shellfish", "mussel": "shellfish",
+    "tofu": "tofu", "bean curd": "tofu", "tempeh": "tofu",
+    "egg": "egg",
+    "lentil": "legume", "chickpea": "legume", "black bean": "legume",
+    "white bean": "legume", "cannellini": "legume", "kidney bean": "legume",
+}
+
+#: Phrases containing a protein word that are not that protein. Fish sauce does
+#: not make a dish pescatarian, and egg noodles are not eggs.
+_PROTEIN_FALSE_FRIENDS = (
+    "fish sauce", "oyster sauce", "egg noodle", "chicken stock", "chicken broth",
+    "chicken bouillon", "beef stock", "beef broth", "chicken powder", "dashi",
+    "anchovy paste", "shrimp paste", "bean curd stick", "black bean sauce",
+    "black bean paste", "egg white", "egg wash", "beef bouillon",
+)
+
+#: Stock, broth and bouillon name an animal without containing a portion of it.
+#: Written as a pattern rather than literals because the phrasing varies -
+#: "chicken stock", "chicken or vegetable broth", "beef bouillon base".
+_STOCK = re.compile(
+    r"\b(?:chicken|beef|turkey|pork|fish|vegetable)\b"
+    r"(?:\s+or\s+\w+)?\s+(?:stock|broth|bouillon|base|concentrate)",
+    re.I,
+)
+
+#: Usually along for the ride when a real meat is present.
+_SECONDARY_PROTEINS = {"egg", "legume"}
+
+
+def infer_proteins(ingredients) -> list[str]:
+    """Work out a recipe's protein from its ingredient list.
+
+    Imported recipes arrive with none, and a recipe with no protein is not a
+    dinner - so 22 imports sat unusable waiting for a human to fill this in.
+    Ingredient names answer the question in almost every case.
+
+    Egg and legumes drop out when a real meat is present: the egg in a fried
+    rice is a binder, not the reason you are eating it.
+    """
+    found: list[str] = []
+    for ingredient in ingredients:
+        name = getattr(ingredient, "name", str(ingredient)).lower()
+        raw = getattr(ingredient, "raw_text", "").lower()
+        haystack = f"{name} {raw}"
+        for phrase in _PROTEIN_FALSE_FRIENDS:
+            haystack = haystack.replace(phrase, " ")
+        haystack = _STOCK.sub(" ", haystack)
+
+        hits: list[tuple[int, str]] = []
+        for word, protein in _PROTEIN_WORDS.items():
+            match = re.search(rf"\b{re.escape(word)}", haystack)
+            if match:
+                hits.append((match.start(), protein))
+        if not hits:
+            continue
+        hits.sort()
+
+        # "1 lb ground pork (or chicken, turkey, beef)" names one protein and
+        # three substitutions. Counting all four would wreck variety scoring,
+        # so an alternatives list keeps only what comes first.
+        if re.search(r"\bor\b", haystack):
+            hits = hits[:1]
+
+        for _, protein in hits:
+            if protein not in found:
+                found.append(protein)
+
+    mains = [p for p in found if p not in _SECONDARY_PROTEINS]
+    return mains or found
+
+
+#: Sites that cook one cuisine. A recipe's origin is better evidence than
+#: guessing from ingredients, which confuses soy sauce for a nationality.
+_CUISINE_BY_DOMAIN = {
+    "thewoksoflife.com": "chinese",
+    "omnivorescookbook.com": "chinese",
+    "redhousespice.com": "chinese",
+    "justonecookbook.com": "japanese",
+    "maangchi.com": "korean",
+    "hungryhuy.com": "vietnamese",
+    "rasamalaysia.com": "asian_other",
+}
+
+#: Dish names that place themselves regardless of where the recipe came from.
+_CUISINE_BY_DISH = (
+    (("japchae", "bibimbap", "bulgogi", "gochujang", "kimchi", "tteokbokki"), "korean"),
+    (("pad krapow", "pad thai", "tom yum", "massaman", "thai basil", "larb"), "thai"),
+    (("pho", "banh mi", "bun cha", "nuoc cham"), "vietnamese"),
+    (("ramen", "udon", "donburi", "katsu", "miso soup", "teriyaki", "japanese"), "japanese"),
+    (("mapo", "lo mein", "chow mein", "fried rice", "stir-fry", "stir fry",
+      "dan dan", "kung pao", "char siu", "wonton", "zha cai"), "chinese"),
+    (("curry", "masala", "tikka", "dal", "biryani"), "indian"),
+    (("taco", "burrito", "enchilada", "quesadilla", "salsa"), "mexican"),
+    (("pasta", "risotto", "gnocchi", "pesto", "parmigiana"), "italian"),
+)
+
+
+def infer_cuisine(title: str, source_url: str | None = None) -> str | None:
+    """Best guess at a recipe's cuisine, or None to leave it unset.
+
+    Imported recipes default to "other", which quietly costs them the
+    household's Asian-cuisine preference and keeps them out of plans - 22
+    imports were eligible but never chosen for exactly this reason.
+
+    The dish name wins over the domain: The Woks of Life publishes Thai basil
+    chicken, and it is not Chinese because of where it was posted.
+    """
+    name = (title or "").lower()
+    for markers, cuisine in _CUISINE_BY_DISH:
+        if any(marker in name for marker in markers):
+            return cuisine
+
+    host = ""
+    if source_url:
+        host = re.sub(r"^https?://(www\.)?", "", str(source_url)).split("/")[0].lower()
+    return _CUISINE_BY_DOMAIN.get(host)
+
+
 def _variants(term: str) -> tuple[str, ...]:
     return (term, term + "s", term + "es")
 

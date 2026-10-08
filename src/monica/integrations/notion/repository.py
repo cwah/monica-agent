@@ -162,6 +162,46 @@ class NotionRecipeRepository(_DataSourceBacked):
         )
         return recipe.model_copy(update={"notion_page_id": page["id"]})
 
+    def set_cover_from_bytes(self, page_id: str, data: bytes, filename: str, media_type: str) -> bool:
+        """Upload an image and make it the page cover.
+
+        A gallery view shows page covers, so this is what turns a list of titles
+        into something you can actually scan. Notion wants a three-step upload -
+        create, send, then reference the upload id.
+        """
+        try:
+            upload = self._client.file_uploads.create(
+                filename=filename, content_type=media_type, mode="single_part"
+            )
+            self._client.file_uploads.send(
+                file_upload_id=upload["id"], file=(filename, data, media_type)
+            )
+            self._client.pages.update(
+                page_id=page_id,
+                cover={"type": "file_upload", "file_upload": {"id": upload["id"]}},
+            )
+            return True
+        except Exception:  # noqa: BLE001 - a missing picture must not fail an import
+            log.exception("could not set cover on %s", page_id)
+            return False
+
+    def set_cover_from_url(self, page_id: str, url: str) -> bool:
+        """Point the cover at an image hosted elsewhere. No upload, no copy."""
+        try:
+            self._client.pages.update(
+                page_id=page_id, cover={"type": "external", "external": {"url": url}}
+            )
+            return True
+        except Exception:  # noqa: BLE001
+            log.exception("could not set external cover on %s", page_id)
+            return False
+
+    def has_cover(self, page_id: str) -> bool:
+        try:
+            return bool(self._client.pages.retrieve(page_id=page_id).get("cover"))
+        except Exception:  # noqa: BLE001
+            return False
+
     def record_cook(self, recipe_id: str, *, rating: int | None = None) -> Recipe | None:
         recipe = self.get_recipe(recipe_id)
         if recipe is None or not recipe.notion_page_id:
