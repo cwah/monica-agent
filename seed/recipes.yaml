@@ -18,7 +18,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/1025197-sheet-pan-japchae
     author: Eric Kim
     servings: 4
-    active_minutes: 5
     total_minutes: 30
     vessel: sheet_pan
     proteins: [beef]
@@ -73,7 +72,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/1026647-citrus-soy-chicken-ramen
     author: Christian Reynoso
     servings: 4
-    active_minutes: 5
     total_minutes: 35
     vessel: one_pot
     proteins: [chicken]
@@ -110,7 +108,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/770863996-japanese-ground-beef-curry
     author: Amelia Rampe
     servings: 5
-    active_minutes: 15
     total_minutes: 50
     vessel: skillet
     proteins: [beef]
@@ -142,7 +139,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/777656134-roasted-sausages-with-chickpeas-and-spinach
     author: Melissa Clark
     servings: 4
-    active_minutes: 5
     total_minutes: 20
     vessel: sheet_pan
     proteins: [pork]
@@ -168,7 +164,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/776098177-ginger-scallion-broccoli-salad
     author: Kay Chun
     servings: 4
-    active_minutes: 20
     total_minutes: 20
     vessel: one_pot
     proteins: [none]
@@ -191,7 +186,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/781710532-spicy-and-creamy-cashew-chicken-salad
     author: Andy Baraghani
     servings: 4
-    active_minutes: 20
     total_minutes: 20
     vessel: no_cook
     proteins: [chicken]
@@ -232,7 +226,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/1017359-sheet-pan-chicken-with-potatoes-arugula-and-garlic-yogurt
     author: Melissa Clark
     servings: 4
-    active_minutes: 20
     total_minutes: 60
     vessel: sheet_pan
     proteins: [chicken]
@@ -270,7 +263,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/1027271-chile-garlic-steak-and-zucchini
     author: Christian Reynoso
     servings: 4
-    active_minutes: 25
     total_minutes: 25
     vessel: skillet
     proteins: [beef]
@@ -299,7 +291,6 @@ recipes:
     title: Pork Tenderloin with Corn, Peaches and Lime
     source_url: https://cooking.nytimes.com/recipes/784308263-pork-tenderloin-with-corn-peaches-and-lime
     servings: 3
-    active_minutes: 40
     total_minutes: 40
     vessel: skillet
     proteins: [pork]
@@ -331,7 +322,6 @@ recipes:
     title: Fresh Corn and Black Bean Salad With Corn Chips
     source_url: https://cooking.nytimes.com/recipes/1027095-fresh-corn-and-black-bean-salad-with-corn-chips
     servings: 5
-    active_minutes: 20
     total_minutes: 20
     vessel: no_cook
     proteins: [legume]
@@ -373,7 +363,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/1016252-salmon-and-tomatoes-in-foil
     author: Mark Bittman
     servings: 4
-    active_minutes: 10
     total_minutes: 30
     vessel: sheet_pan
     proteins: [fish]
@@ -398,7 +387,6 @@ recipes:
     source_url: https://cooking.nytimes.com/recipes/765919246-salmon-with-olive-oil-braised-zucchini-and-chickpeas
     author: Sheela Prakash
     servings: 4
-    active_minutes: 15
     total_minutes: 30
     vessel: skillet
     proteins: [fish]
@@ -418,7 +406,6 @@ recipes:
     title: Oven-Seared Salmon With Corn and Tomatoes
     source_url: https://cooking.nytimes.com/recipes/1025361-oven-seared-salmon-with-corn-and-tomatoes
     servings: 4
-    active_minutes: 10
     total_minutes: 25
     vessel: sheet_pan
     proteins: [fish]
@@ -440,7 +427,6 @@ recipes:
     title: Pesto-Roasted Salmon With Tomatoes and White Beans
     source_url: https://cooking.nytimes.com/recipes/766162812-pesto-roasted-salmon-with-tomatoes-and-white-beans
     servings: 4
-    active_minutes: 10
     total_minutes: 30
     vessel: sheet_pan
     proteins: [fish]
@@ -462,7 +448,6 @@ recipes:
     title: Roasted Salmon With Peas and Radishes
     source_url: https://cooking.nytimes.com/recipes/1020992-roasted-salmon-with-peas-and-radishes
     servings: 4
-    active_minutes: 15
     total_minutes: 15
     vessel: sheet_pan
     proteins: [fish]

@@ -34,6 +34,11 @@ class Settings(BaseSettings):
     google_token_path: Path = Path("token.json")
     google_calendar_ids: list[str] = Field(default_factory=lambda: ["primary"])
 
+    # -- NYT Cooking -----------------------------------------------------
+    #: The user's own NYT-S session cookie, for reading their own private notes.
+    #: Expires every few weeks; a 401 from the API means re-paste it.
+    nyt_cookie: str = ""
+
     # -- LLM -------------------------------------------------------------
     anthropic_api_key: str = ""
     planning_model: str = "claude-opus-5"
@@ -44,6 +49,10 @@ class Settings(BaseSettings):
     #: The approval interrupt can last hours, so the checkpointer must outlive
     #: the process. SQLite is the smallest thing that satisfies that.
     checkpoint_db: Path = Path("checkpoints.sqlite")
+
+    @property
+    def has_nyt(self) -> bool:
+        return bool(self.nyt_cookie)
 
     @property
     def has_notion(self) -> bool:

@@ -17,7 +17,9 @@ leftover_nights_per_cook: 1
 default_batch_scale: 2 # every recipe is cooked as a double batch
 
 preferred_cuisines: [korean, japanese, chinese, thai, vietnamese, asian_other]
-max_active_minutes: 30
+# Applies to Recipe.effort_minutes: hands-on time where recorded, elapsed
+# time otherwise. Recipe sites do not publish hands-on time.
+max_effort_minutes: 30
 prefer_single_vessel: true
 require_complete_meal: true # protein + vegetable + carbohydrate in one dish
 
