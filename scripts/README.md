@@ -122,6 +122,12 @@ it. Add it without it passing through shell history:
 read -s -p "NYT-S: " V && echo "MONICA_NYT_COOKIE=$V" >> .env && unset V
 ```
 
+The sync is a no-op once everything is in step — "15 recipes unchanged" is the
+healthy result. If it reports notes as new every run, the same note is worded
+differently on each side; the comparison folds whitespace, fractions (`½` vs
+`1/2`) and punctuation, but not genuine rewording. Notes are never deleted, so
+a reworded note leaves the old one behind for you to prune in Notion.
+
 **Your star rating and the COOKED badge are not synced.** They are rendered by
 the NYT app but exposed by no endpoint — the candidates either 404 or return
 only the aggregate public rating. `log_cook.py` maintains those instead, which

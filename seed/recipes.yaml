@@ -45,21 +45,25 @@ recipes:
       - { raw: "1 tablespoon toasted sesame seeds", name: sesame seeds, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
       - { raw: "6 ounces dangmyeon (sweet potato noodles)", name: dangmyeon sweet potato noodles, amount: 6, unit: oz, category: pantry }
     modifications:
-      - note: >-
-          Added beef. 1/2 lb stew beef, 1/2 tsp sugar, 1T soy sauce, 1/4 tsp toasted
-          sesame oil, 1 clove garlic smashed, 1 1.5-in slice peeled ginger smashed,
-          ground black pepper. Cut beef into 1/2-inch strips, toss, rest 30 min.
-          Large pan over high with 1T oil; when it shimmers add beef and saute ~3
-          min until tender and just starting to caramelize.
-        recorded_at: 2026-07-21
+      - note: |-
+          Instructions for beef:
+          ½ lb stew beef
+          ½ tsp sugar
+          1T soy sauce
+          ¼ tsp toasted sesame oil
+          1 clove garlic, smashe
+          1 1½-in-thick slice peeled ginger, smashed
+          Ground black pepper
+
+          Cut beef into ½-inch strips. Place in medium bowl, add rest of ingredients. Toss well to combine. Set aside for 30 min. Set a large pan over high. Add 1T oil. When it shimmers, add beef and sauté for ~3 min, until meat is tender and barely cooked through and just starting to caramelize.
+        recorded_at: 2026-08-06
         source: nyt_private_note
         add_ingredients:
           - { raw: "1/2 lb stew beef", name: stew beef, amount: 0.5, unit: lb, category: meat }
           - { raw: "1 1.5-inch slice peeled ginger", name: fresh ginger, amount: 1, unit: count, category: produce }
-      - note: >-
-          For veggies, included sugar snap peas, fresh spinach, shiitake, yellow
-          bell pepper, thinly sliced carrots.
-        recorded_at: 2025-09-21
+      - note: |-
+          Added beef, see  https://cooking.nytimes.com/recipes/1018990-japchae-korean-glass-noodles for prep. For veggies, included sugar snap peas, fresh spinach, shiitake, yellow bell pepper, thinly sliced carrots.
+        recorded_at: 2025-09-29
         source: nyt_private_note
         remove_ingredients: [frozen chopped spinach]
         add_ingredients:

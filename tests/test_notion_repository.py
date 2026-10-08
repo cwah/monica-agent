@@ -325,3 +325,26 @@ def test_record_cook_increments_and_can_set_a_rating():
     assert after.times_cooked == before + 1
     assert after.user_rating == 4
     assert repo.get_recipe("japanese-ground-beef-curry").times_cooked == before + 1
+
+
+def test_merge_heals_duplicates_already_present():
+    """Pages accumulated copies before notes round-tripped cleanly.
+
+    Healing on write beats a one-off repair, because the same thing can happen
+    any time a note's wording shifts between sources.
+    """
+    from monica.integrations.notion.repository import _merge_modifications
+    from monica.models.recipe import HouseholdModification as M
+
+    doubled = [M(note="Use 1 lb beef"), M(note="Use 1 lb beef"), M(note="Add lime")]
+    merged = _merge_modifications(doubled, [])
+    assert [m.note for m in merged] == ["Use 1 lb beef", "Add lime"]
+
+
+def test_merge_folds_fractions_and_punctuation():
+    """The same note is written '1/2' in one place and '½' in another."""
+    from monica.integrations.notion.repository import _merge_modifications
+    from monica.models.recipe import HouseholdModification as M
+
+    merged = _merge_modifications([M(note="Use 1/2 lb beef")], [M(note="Use ½ lb beef")])
+    assert len(merged) == 1

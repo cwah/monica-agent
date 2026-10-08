@@ -11,6 +11,7 @@ is what protects your notes from a re-ingest.
 
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Any
 
@@ -223,8 +224,27 @@ def parse_modifications_callout(blocks: list[dict]) -> list[HouseholdModificatio
                 t.get("plain_text", "") for t in child["paragraph"].get("rich_text", [])
             ).strip()
             if text and not text.startswith("No household modifications"):
-                mods.append(HouseholdModification(note=text, source="notion"))
+                body, recorded = _split_trailing_date(text)
+                mods.append(
+                    HouseholdModification(note=body, recorded_at=recorded, source="notion")
+                )
     return mods
+
+
+#: The callout renders a note as "<text>  (YYYY-MM-DD)". Reading that back as
+#: part of the note makes the same note from another source look different, so
+#: the date has to come off again - otherwise every sync re-adds what it has.
+_TRAILING_DATE = re.compile(r"^(?P<body>.*?)\s*\((?P<when>\d{4}-\d{2}-\d{2})\)\s*$", re.S)
+
+
+def _split_trailing_date(text: str) -> tuple[str, date | None]:
+    match = _TRAILING_DATE.match(text)
+    if not match:
+        return text, None
+    try:
+        return match.group("body").strip(), date.fromisoformat(match.group("when"))
+    except ValueError:
+        return text, None
 
 
 def parse_ingredient_blocks(blocks: list[dict]) -> list[Ingredient]:
