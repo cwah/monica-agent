@@ -16,6 +16,7 @@ Algorithm:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from decimal import Decimal
 from datetime import date, timedelta
 from decimal import Decimal
 
@@ -32,7 +33,7 @@ from ...models import (
     Season,
     Vessel,
 )
-from ...ingredients import season_friction
+from ...ingredients import infer_proteins, season_friction
 from ...integrations.protocols import LLMPort
 from ..state import PlanningState, TraceEvent
 
@@ -157,7 +158,13 @@ def _score(
     if any(r.cuisine is recipe.cuisine for r in already_chosen):
         card.terms["cuisine_repeat"] = W_CUISINE_REPEAT
 
-    if recipe.user_rating:
+    # The published average discriminates; the household's own stars do not,
+    # because everything they keep is a 5. Fall back to their rating only when
+    # a recipe has no public one.
+    average = recipe.source_rating.stars
+    if average is not None:
+        card.terms["avg_rating"] = W_USER_RATING * float(average - Decimal("4.5"))
+    elif recipe.user_rating:
         card.terms["user_rating"] = W_USER_RATING * (recipe.user_rating - 3)
 
     if household.require_complete_meal and _is_complete_meal(recipe):
@@ -168,6 +175,18 @@ def _score(
         card.terms["cooked_recently"] = penalty
 
     return card
+
+
+class _ServeWith:
+    """Adapter so an accompaniment string can be read by infer_proteins.
+
+    A vegetarian pasta served with leftover chicken is a complete dinner; the
+    protein just is not in the recipe's own ingredient list.
+    """
+
+    def __init__(self, text: str) -> None:
+        self.name = text
+        self.raw_text = text
 
 
 def _rank(card: ScoreCard, recipe: Recipe) -> tuple:
@@ -182,6 +201,20 @@ def _rank(card: ScoreCard, recipe: Recipe) -> tuple:
     return (-card.total, recipe.effort_minutes, recipe.id)
 
 
+def has_protein(recipe: Recipe) -> bool:
+    """Whether a protein is present, in the dish or served alongside it.
+
+    This is the eligibility bar - a dinner needs a protein. Being a *complete*
+    meal (protein, vegetable and a starch together) is a preference scored
+    later: salmon with corn and tomatoes is a perfectly good dinner that simply
+    has no starch in the pan.
+    """
+    if any(p is not Protein.NONE for p in recipe.proteins):
+        return True
+    accompaniments = " ".join(recipe.serve_with).lower()
+    return bool(accompaniments and infer_proteins([_ServeWith(accompaniments)]))
+
+
 def _is_complete_meal(recipe: Recipe) -> bool:
     """Protein + vegetable + carbohydrate, counting what it is served with.
 
@@ -192,11 +225,12 @@ def _is_complete_meal(recipe: Recipe) -> bool:
     """
     if "complete_meal" in recipe.tags:
         return True
-    has_protein = any(p is not Protein.NONE for p in recipe.proteins)
-    if not has_protein:
+
+    if not has_protein(recipe):
         return False
 
-    names = " ".join(i.key for i in recipe.ingredients) + " " + " ".join(recipe.serve_with).lower()
+    accompaniments = " ".join(recipe.serve_with).lower()
+    names = " ".join(i.key for i in recipe.ingredients) + " " + accompaniments
     return any(
         token in names
         for token in (

@@ -1,6 +1,7 @@
 """End-to-end graph behavior, over in-memory adapters."""
 
 from datetime import date, timedelta
+from decimal import Decimal
 
 import pytest
 
@@ -509,3 +510,62 @@ def test_guardrail_catches_a_long_cook_forced_onto_a_weeknight():
     findings = [v for v in dietary.evaluate(plan, library, household)
                 if v.rule_id == "effort_fits_the_day"]
     assert findings and findings[0].blocking
+
+
+def test_scoring_prefers_the_published_average_over_personal_stars():
+    """The household rates nearly everything a 5, so their own stars carry no
+    signal. The public average actually separates recipes."""
+    from monica.graph.nodes.planner import _score
+    from monica.models import DayLoad, Recipe, SourceRating
+    from monica.seed import loader
+
+    household = loader.load_household()
+    day = WEEK
+    base = dict(id="x", title="X", servings=4, total_minutes=25, user_rating=5)
+
+    popular = Recipe(**base, source_rating=SourceRating(stars=Decimal("4.8"), review_count=900))
+    unloved = Recipe(**dict(base, id="y"),
+                     source_rating=SourceRating(stars=Decimal("4.0"), review_count=900))
+
+    a = _score(popular, day, DayLoad(day=day), household, [], [])
+    b = _score(unloved, day, DayLoad(day=day), household, [], [])
+    assert a.terms["avg_rating"] > b.terms["avg_rating"]
+    assert "user_rating" not in a.terms, "personal stars should not also apply"
+
+
+def test_personal_rating_is_the_fallback_when_there_is_no_average():
+    from monica.graph.nodes.planner import _score
+    from monica.models import DayLoad, Recipe
+    from monica.seed import loader
+
+    recipe = Recipe(id="z", title="Z", servings=4, total_minutes=25, user_rating=5)
+    card = _score(recipe, WEEK, DayLoad(day=WEEK), loader.load_household(), [], [])
+    assert card.terms.get("user_rating", 0) > 0
+
+
+def test_a_protein_alongside_makes_a_dish_eligible():
+    """Eligibility needs a protein, not a full protein-veg-starch meal."""
+    from monica.graph.nodes.planner import _is_complete_meal, has_protein
+    from monica.models import Ingredient, Protein, Recipe
+
+    pasta = Recipe(
+        id="p", title="Squash Pasta", servings=4, proteins=[Protein.NONE],
+        ingredients=[Ingredient(raw_text="8 oz pasta", name="pasta")],
+    )
+    assert not has_protein(pasta)
+
+    paired = pasta.model_copy(update={"serve_with": ["leftover roast chicken"]})
+    assert has_protein(paired)
+    assert _is_complete_meal(paired)
+
+
+def test_a_dish_without_a_starch_is_still_eligible():
+    """Salmon with corn and tomatoes is dinner; it just has no starch in the pan.
+
+    Requiring full completeness for eligibility excluded exactly these.
+    """
+    from monica.graph.nodes.planner import has_protein
+    from monica.seed import loader
+
+    salmon = next(r for r in loader.load_recipes() if r.id == "oven-seared-salmon-corn-tomatoes")
+    assert has_protein(salmon)

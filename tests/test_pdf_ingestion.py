@@ -174,13 +174,18 @@ def test_the_article_url_wins_over_the_print_plugin(tmp_path, monkeypatch):
     assert pdf.extract_source_url(tmp_path / "x.pdf") == "https://site.com/real-recipe/"
 
 
-def test_a_lone_print_url_is_cleaned_rather_than_discarded(tmp_path, monkeypatch):
-    """A slightly wrong link beats no link."""
+def test_a_lone_print_url_is_kept_exactly_as_printed(tmp_path, monkeypatch):
+    """Deriving an article URL from a print URL produces dead links.
+
+    The slug a print endpoint uses is often a post id rather than the article's
+    path, so ".../wprm_print/47112" does not become ".../47112". The print link
+    works; the guess does not.
+    """
     import monica.ingestion.pdf as pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: (
-        "https://site.com/wprm_print/butternut-salad#", 1))
-    assert pdf.extract_source_url(tmp_path / "x.pdf") == "https://site.com/butternut-salad"
+        "https://site.com/wprm_print/47112#", 1))
+    assert pdf.extract_source_url(tmp_path / "x.pdf") == "https://site.com/wprm_print/47112"
 
 
 def test_cover_extraction_returns_none_when_there_is_no_photo():
@@ -254,3 +259,68 @@ def test_modifications_are_included_when_inferring():
     japchae = next(r for r in loader.load_recipes() if r.id == "sheet-pan-japchae")
     assert infer_proteins(japchae.ingredients) == []
     assert infer_proteins(japchae.resolved(1).ingredients) == ["beef"]
+
+
+# --- published ratings ------------------------------------------------------
+
+def test_rating_is_read_from_the_printed_page(tmp_path, monkeypatch):
+    import monica.ingestion.pdf as pdf
+
+    monkeypatch.setattr(pdf, "extract_text", lambda p: ("4.90 from 423 votes", 1))
+    assert pdf.extract_rating(tmp_path / "x.pdf") == (4.9, 423)
+
+
+def test_rating_handles_whole_numbers_and_thousands(tmp_path, monkeypatch):
+    import monica.ingestion.pdf as pdf
+
+    monkeypatch.setattr(pdf, "extract_text", lambda p: ("5 from 1,204 ratings", 1))
+    assert pdf.extract_rating(tmp_path / "x.pdf") == (5.0, 1204)
+
+
+def test_missing_rating_is_none_not_a_guess(tmp_path, monkeypatch):
+    import monica.ingestion.pdf as pdf
+
+    monkeypatch.setattr(pdf, "extract_text", lambda p: ("a recipe with no rating", 1))
+    assert pdf.extract_rating(tmp_path / "x.pdf") is None
+
+
+def test_implausible_ratings_are_rejected(tmp_path, monkeypatch):
+    import monica.ingestion.pdf as pdf
+
+    monkeypatch.setattr(pdf, "extract_text", lambda p: ("12 from 4 votes", 1))
+    assert pdf.extract_rating(tmp_path / "x.pdf") is None
+
+
+# --- serve_with supplying the protein ---------------------------------------
+
+def test_an_accompaniment_can_supply_the_protein():
+    """A vegetarian pasta with leftover chicken alongside is a dinner."""
+    from monica.graph.nodes.planner import _is_complete_meal
+    from monica.models import Ingredient, Protein, Quantity, Recipe, Unit
+
+    pasta = Recipe(
+        id="squash-pasta",
+        title="Butternut Squash Pasta",
+        servings=4,
+        proteins=[Protein.NONE],
+        ingredients=[
+            Ingredient(raw_text="8 oz pasta", name="pasta", quantity=Quantity.of(8, Unit.OUNCE)),
+            Ingredient(raw_text="1 butternut squash", name="butternut squash"),
+        ],
+    )
+    assert not _is_complete_meal(pasta)
+
+    with_leftovers = pasta.model_copy(update={"serve_with": ["leftover roast chicken"]})
+    assert _is_complete_meal(with_leftovers)
+
+
+def test_a_carb_only_accompaniment_does_not_invent_a_protein():
+    from monica.graph.nodes.planner import _is_complete_meal
+    from monica.models import Ingredient, Protein, Recipe
+
+    salad = Recipe(
+        id="squash-salad", title="Squash Salad", servings=4, proteins=[Protein.NONE],
+        ingredients=[Ingredient(raw_text="1 butternut squash", name="butternut squash")],
+        serve_with=["crusty bread"],
+    )
+    assert not _is_complete_meal(salad)

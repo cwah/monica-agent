@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
 from ..config import settings
 from ..ingredients import infer_cuisine, infer_proteins
-from ..models import Cuisine, Protein, Recipe
-from .pdf import extract_cover_image, extract_source_url, ingest_pdf
+from ..models import Cuisine, Protein, Recipe, SourceRating
+from .pdf import extract_cover_image, extract_rating, extract_source_url, ingest_pdf
 
 log = logging.getLogger(__name__)
 
@@ -67,6 +69,15 @@ def import_pdf_folder(
             cuisine = infer_cuisine(recipe.title, url)
             if cuisine and recipe.cuisine is Cuisine.OTHER:
                 recipe = recipe.model_copy(update={"cuisine": Cuisine(cuisine)})
+
+            rating = extract_rating(pdf)
+            if rating:
+                stars, count = rating
+                recipe = recipe.model_copy(update={
+                    "source_rating": SourceRating(
+                        stars=Decimal(str(stars)), review_count=count, checked_on=date.today()
+                    )
+                })
         except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
             log.exception("could not parse %s", pdf)
             results.append(ImportResult(pdf, "failed", detail=str(exc)[:160]))
@@ -78,7 +89,9 @@ def import_pdf_folder(
             continue
 
         warn = "  [REVIEW]" if result.needs_review else ""
-        print(f"  + {recipe.title[:52]:<54} {len(recipe.ingredients):>2} ingredients{warn}")
+        stars = recipe.source_rating.stars
+        rated = f"  {stars}* ({recipe.source_rating.review_count})" if stars else ""
+        print(f"  + {recipe.title[:52]:<54} {len(recipe.ingredients):>2} ingredients{rated}{warn}")
         if url:
             print(f"      from {url}")
         for w in result.warnings:

@@ -111,12 +111,40 @@ def extract_source_url(path: Path) -> str | None:
     articles = [u for u in candidates if not _PRINT_URL.search(u) and not u.endswith("#")]
     if articles:
         return articles[0]
-    # Strip the plugin segment: .../wprm_print/slug -> .../slug
-    for url in candidates:
-        cleaned = re.sub(r"/wprm_print(?=/)", "", url).rstrip("#")
-        if cleaned != url:
-            return cleaned
-    return candidates[0] if candidates else None
+    # Otherwise keep the print URL exactly as printed. Deriving an article URL
+    # from it by dropping the plugin segment produced dead links: the slug a
+    # print endpoint uses is often a post id, not the article's path.
+    return candidates[0].rstrip("#") if candidates else None
+
+
+#: WP Recipe Maker, which most food blogs print through, renders the reader
+#: rating as "4.90 from 423 votes".
+_RATING = re.compile(
+    # Word boundaries matter: without them "12 from 4 votes" matches as a 2.
+    r"\b(?P<stars>\d(?:\.\d{1,2})?)\b\s*(?:out of 5\s*)?from\s*(?P<count>[\d,]+)\s*"
+    r"(?:votes?|ratings?|reviews?)",
+    re.I,
+)
+
+
+def extract_rating(path: Path) -> tuple[float, int] | None:
+    """The published reader rating, as (stars, number of ratings).
+
+    Imported recipes otherwise carry no rating at all, which leaves the quality
+    floor with nothing to judge and the planner with one less signal.
+    """
+    text, _ = extract_text(path)
+    match = _RATING.search(unligature(text))
+    if not match:
+        return None
+    try:
+        stars = float(match.group("stars"))
+        count = int(match.group("count").replace(",", ""))
+    except ValueError:
+        return None
+    if not 0 < stars <= 5:
+        return None
+    return stars, count
 
 
 def extract_cover_image(path: Path, *, min_bytes: int = 8_000) -> tuple[bytes, str, str] | None:

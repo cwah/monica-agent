@@ -15,13 +15,14 @@ from collections import defaultdict
 from datetime import timedelta
 
 from ...ingredients import season_friction
-from ...models import DayLoad, Protein, Recipe, Season
+from ...models import DayLoad, Recipe, Season
 from ...integrations.protocols import (
     CalendarPort,
     PantryRepository,
     PlanRepository,
     RecipeRepository,
 )
+from .planner import has_protein
 from ..state import PlanningState, TraceEvent
 
 log = logging.getLogger(__name__)
@@ -58,8 +59,12 @@ def _is_eligible(recipe: Recipe, state: PlanningState) -> tuple[bool, str]:
         kinds = ", ".join(sorted(disqualifying.intersection(recipe.tags)))
         return False, f"not a dinner main (tagged {kinds})"
 
-    if household.require_complete_meal and all(p is Protein.NONE for p in recipe.proteins):
-        return False, "no protein; cannot stand as a complete meal"
+    # A protein can come from the dish or from what it is served with, so a
+    # vegetarian pasta eaten with leftover chicken qualifies. Requiring a full
+    # protein-veg-starch meal here would be too strict - it excluded salmon with
+    # corn and tomatoes, which is dinner with no starch in the pan.
+    if household.require_complete_meal and not has_protein(recipe):
+        return False, "no protein, in the dish or alongside it"
 
     if not recipe.meets_quality_floor(household.min_source_stars, household.min_source_reviews):
         return False, (
