@@ -163,28 +163,6 @@ recipes:
       - { raw: "1 tablespoon cider vinegar", name: cider vinegar, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
       - { raw: "4 to 5 ounces baby spinach", name: baby spinach, amount: 5, unit: oz, category: produce }
 
-  - id: ginger-scallion-broccoli-salad
-    title: Ginger Scallion Broccoli Salad
-    source_url: https://cooking.nytimes.com/recipes/776098177-ginger-scallion-broccoli-salad
-    author: Kay Chun
-    servings: 4
-    total_minutes: 20
-    vessel: one_pot
-    proteins: [none]
-    cuisine: asian_other
-    seasons: [fall, winter, spring]
-    reheat_quality: good
-    user_vetted: true
-    tags: [side_dish]
-    baby_notes: Steamed broccoli florets make good finger food - pull before dressing.
-    ingredients:
-      - { raw: "1/2 cup thinly sliced scallions", name: scallions, amount: 1, unit: bunch, category: produce }
-      - { raw: "1/4 cup extra-virgin olive oil", name: olive oil, amount: 0.25, unit: cup, category: pantry, assumed_staple: true }
-      - { raw: "2 tablespoons lemon juice", name: lemons, amount: 1, unit: count, category: produce }
-      - { raw: "1 tablespoon finely grated peeled fresh ginger", name: fresh ginger, amount: 1, unit: count, category: produce }
-      - { raw: "1 tablespoon white miso", name: white miso, amount: 1, unit: tbsp, category: pantry, assumed_staple: true }
-      - { raw: "1 pound broccoli florets", name: broccoli florets, amount: 1, unit: lb, category: produce }
-
   - id: spicy-cashew-chicken-salad
     title: Spicy and Creamy Cashew Chicken Salad
     source_url: https://cooking.nytimes.com/recipes/781710532-spicy-and-creamy-cashew-chicken-salad
