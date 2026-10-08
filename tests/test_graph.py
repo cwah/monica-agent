@@ -314,3 +314,78 @@ def test_cook_history_reaches_the_planner():
         plans=store,
     ).plan_week(WEEK + timedelta(days=7))
     assert second["cook_history"], "second week saw no history from the first"
+
+
+def test_a_main_that_needs_a_carb_alongside_counts_as_dinner():
+    """A chicken salad with bread is dinner; the same salad alone is lunch.
+
+    Completeness used to require the carbohydrate be *in the dish*, which made a
+    perfectly good main look like a lunch item and kept it out of every plan.
+    """
+    from monica.graph.nodes.planner import _is_complete_meal
+    from monica.seed import loader
+
+    salad = next(r for r in loader.load_recipes() if r.id == "spicy-cashew-chicken-salad")
+    assert salad.serve_with, "the salad should declare what completes it"
+    assert _is_complete_meal(salad)
+
+    without = salad.model_copy(update={"serve_with": []})
+    assert not _is_complete_meal(without), "without an accompaniment it is not a dinner"
+
+
+def test_genuine_side_dishes_are_still_excluded(state):
+    """Widening completeness must not let a bowl of broccoli become dinner."""
+    titles = {r.title for r in state["candidate_recipes"]}
+    assert "Ginger Scallion Broccoli Salad" not in titles
+
+
+def test_accompaniments_are_bought_unless_never_ordered():
+    """Pita goes on the list; bakery bread is flagged but not ordered."""
+    from datetime import timedelta
+
+    from monica.graph.nodes.grocery import build_grocery_node
+    from monica.graph.state import initial_state
+    from monica.models import CookSession, MealPlan
+    from monica.seed import loader
+
+    week = WEEK
+    recipes = {r.id: r for r in loader.load_recipes()}
+    plan = MealPlan(week_start=week, cook_sessions=[
+        CookSession(day=week, recipe_id="spicy-cashew-chicken-salad",
+                    covers=[week, week + timedelta(days=1)])
+    ])
+    plan.rebuild_meals()
+
+    state = initial_state(week, loader.load_household())
+    state.update({"plan": plan, "pantry": loader.load_pantry(week),
+                  "candidate_recipes": list(recipes.values())})
+    grocery = build_grocery_node()(state)["grocery_list"]
+
+    bought = {line.name for line in grocery.all_lines if line.note == "to serve alongside"}
+    assert "whole wheat pita" in bought
+    assert "crusty bread" not in bought
+    assert any("crusty bread" in reason for reason in grocery.excluded)
+
+
+def test_specialty_items_are_kept_off_the_supermarket_list():
+    from datetime import timedelta
+
+    from monica.graph.nodes.grocery import build_grocery_node
+    from monica.graph.state import initial_state
+    from monica.models import CookSession, MealPlan
+    from monica.seed import loader
+
+    week = WEEK
+    recipes = {r.id: r for r in loader.load_recipes()}
+    plan = MealPlan(week_start=week, cook_sessions=[
+        CookSession(day=week, recipe_id="sheet-pan-japchae", covers=[week])
+    ])
+    plan.rebuild_meals()
+    state = initial_state(week, loader.load_household())
+    state.update({"plan": plan, "pantry": loader.load_pantry(week),
+                  "candidate_recipes": list(recipes.values())})
+    grocery = build_grocery_node()(state)["grocery_list"]
+
+    names = {line.name for line in grocery.specialty}
+    assert "dangmyeon sweet potato noodles" in names
+    assert names.isdisjoint({line.name for line in grocery.supermarket})

@@ -112,6 +112,15 @@ pantry and frozen go in the earliest order. Deciding by `GroceryCategory` means
 "shiitake mushrooms" is handled correctly without anyone remembering to add
 "mushroom" to a list.
 
+**A dish can be a main and still need something alongside.** Completeness used
+to require the carbohydrate be *in the dish*, which made a chicken salad look
+like lunch and kept it out of every plan. Recipes can now declare `serve_with`:
+the accompaniment makes the dish a complete meal for planning, lands on the
+shopping list, and prints on the plan so it is not forgotten at the table. Items
+on `never_order` — bakery bread — are flagged as "serve alongside anyway" rather
+than silently dropped, since you still want it on the table, just not in the
+order.
+
 **Specialty items are not part of the weekly shop.** Gochujang, Shaoxing wine,
 curry roux, sweet potato noodles and the like keep for months and often are not
 stocked by a Whole Foods. They are tagged, listed under a separate *Stock up*

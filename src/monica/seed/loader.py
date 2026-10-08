@@ -104,6 +104,7 @@ def load_recipes(path: Path | None = None) -> list[Recipe]:
         raw = dict(raw)
         raw["ingredients"] = [_ingredient(i) for i in raw.get("ingredients", [])]
         raw["modifications"] = [_modification(m) for m in raw.get("modifications", [])]
+        raw["serve_with"] = raw.get("serve_with", [])
         recipes.append(Recipe(**raw))
     return recipes
 

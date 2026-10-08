@@ -12,7 +12,11 @@ def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
         marker = {"cook": "\N{FIRE}", "leftover": "\N{CLOCKWISE OPEN CIRCLE ARROW}", "flex": "\N{FORK AND KNIFE}"}[
             meal.kind.value
         ]
-        lines.append(f"{marker} {meal.day:%a %-d} - {title or '-'}")
+        suffix = ""
+        recipe = recipes.get(meal.recipe_id) if meal.recipe_id else None
+        if recipe and recipe.serve_with:
+            suffix = f"  _(with {', '.join(recipe.serve_with)})_"
+        lines.append(f"{marker} {meal.day:%a %-d} - {title or '-'}{suffix}")
 
     if plan.rationale:
         lines += ["", f"_{plan.rationale}_"]
