@@ -216,6 +216,7 @@ Nothing in the suite touches Notion or the Anthropic API. Any new test calling
 | `HTTP 403` fetching a recipe URL | Cloudflare or an AI opt-out. Print to PDF instead. |
 | `MONICA_ANTHROPIC_API_KEY is not set` | Needed to structure extracted recipe text. |
 | `NYT rejected the cookie (401)` | The NYT-S cookie expired. Copy a fresh one. |
+| A long recipe never gets scheduled | Over `weeknight_effort_limit` it only fits a weekend, and there is one weekend cook day a week. Record a real hands-on time if the elapsed figure overstates the work. |
 | A recipe shows `active` of 5 minutes | Recipe sites publish prep time, not hands-on time. Monica leaves `active_minutes` empty and schedules on elapsed time; set it by hand only where you know the real figure. |
 | Planner picks the same recipes every week | The eligible pool is too small. Run `evaluate.py` and read the exclusion reasons — usually seasonality or reheat quality. |
 | Duplicate rows in Notion after replanning | Should not happen; writes are idempotent per week. If it does, `Week Start` is probably missing from the Grocery List schema — re-run `bootstrap_notion.py`. |

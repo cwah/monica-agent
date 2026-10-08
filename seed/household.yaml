@@ -19,7 +19,9 @@ default_batch_scale: 2 # every recipe is cooked as a double batch
 preferred_cuisines: [korean, japanese, chinese, thai, vietnamese, asian_other]
 # Applies to Recipe.effort_minutes: hands-on time where recorded, elapsed
 # time otherwise. Recipe sites do not publish hands-on time.
-max_effort_minutes: 30
+max_effort_minutes: 30        # preferred on any day
+weeknight_effort_limit: 45    # anything longer waits for a weekend
+weekend_effort_limit: 120     # Saturdays and Sundays can take a project
 prefer_single_vessel: true
 require_complete_meal: true # protein + vegetable + carbohydrate in one dish
 

@@ -58,7 +58,13 @@ class ScoreCard:
 W_CUISINE_PREFERRED = 3.0
 W_SINGLE_VESSEL = 2.0
 W_WITHIN_TIME_BUDGET = 2.5
-W_OVER_TIME_BUDGET = -4.0
+#: Past what this evening can absorb. Large enough that a long braise does not
+#: land on a Tuesday while any alternative exists, without being a hard gate -
+#: the guardrail catches it if scoring somehow lets one through.
+W_OVER_DAY_LIMIT = -9.0
+#: A weekend day that can take a longer cook should attract one, otherwise the
+#: long recipes simply never get made.
+W_WEEKEND_PROJECT = 2.0
 W_BUSY_DAY_QUICK = 3.0
 # Reheat quality is a mild preference, not a gate. The household wants roughly
 # one dish a week that keeps; requiring all three ruled out every fish recipe.
@@ -113,15 +119,19 @@ def _score(
     if household.prefer_single_vessel and recipe.vessel.is_single_vessel:
         card.terms["single_vessel"] = W_SINGLE_VESSEL
 
-    active = recipe.effort_minutes
-    budget = load.cooking_budget_minutes
-    if active <= min(budget, household.max_effort_minutes):
+    effort = recipe.effort_minutes
+    allowance = load.allowance(household.effort_limit_for(day))
+    if effort > allowance:
+        card.terms["over_day_limit"] = W_OVER_DAY_LIMIT
+    elif effort <= household.max_effort_minutes:
         card.terms["within_time_budget"] = W_WITHIN_TIME_BUDGET
-    elif active > budget:
-        card.terms["over_time_budget"] = W_OVER_TIME_BUDGET
+
+    # Put the long dishes where there is room for them.
+    if load.is_weekend and effort > household.max_effort_minutes and effort <= allowance:
+        card.terms["weekend_project"] = W_WEEKEND_PROJECT
 
     # A busy evening strongly favours the quickest options.
-    if load.is_busy and active <= 25:
+    if load.is_busy and effort <= 25:
         card.terms["quick_on_busy_day"] = W_BUSY_DAY_QUICK
 
     if recipe.reheat_quality is ReheatQuality.IMPROVES:

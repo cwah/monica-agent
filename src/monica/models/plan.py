@@ -32,13 +32,23 @@ class DayLoad(BaseModel):
         return self.busy_minutes >= 240 or self.event_count >= 4
 
     @property
-    def cooking_budget_minutes(self) -> int:
-        """How long a cook this evening can reasonably take."""
+    def is_weekend(self) -> bool:
+        from .household import WEEKEND_WEEKDAYS
+
+        return self.day.weekday() in WEEKEND_WEEKDAYS
+
+    def allowance(self, ceiling: int) -> int:
+        """Shrink a day's ceiling by how booked it already is.
+
+        The ceiling comes from the household (weeknight vs weekend); this only
+        takes time away. A free Saturday keeps its long allowance; a Saturday
+        with an all-day commitment does not.
+        """
         if self.busy_minutes >= 420:
-            return 15
+            return min(ceiling, 15)
         if self.is_busy:
-            return 25
-        return 45
+            return min(ceiling, 25)
+        return ceiling
 
 
 class CookSession(BaseModel):

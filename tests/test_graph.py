@@ -419,3 +419,93 @@ def test_specialty_items_are_kept_off_the_supermarket_list():
     names = {line.name for line in grocery.specialty}
     assert "dangmyeon sweet potato noodles" in names
     assert names.isdisjoint({line.name for line in grocery.supermarket})
+
+
+# --- effort limits by kind of day -------------------------------------------
+
+def test_a_long_cook_never_lands_on_a_weeknight():
+    """Over 45 minutes is a weekend project, not a Tuesday."""
+    from datetime import timedelta
+
+    from monica.integrations.memory import InMemoryPlanRepository
+    from monica.seed import loader
+
+    household = loader.load_household()
+    library = {r.id: r for r in loader.load_recipes()}
+    store = InMemoryPlanRepository()
+
+    for i in range(6):
+        week = WEEK + timedelta(days=7 * i)
+        orch = Orchestrator(
+            households=InMemoryHouseholdRepository(),
+            recipes=InMemoryRecipeRepository(),
+            pantry=InMemoryPantryRepository(),
+            calendar=StaticCalendar(),
+            approver=RecordingApprover(),
+            plans=store,
+        )
+        for session in orch.plan_week(week)["plan"].cook_sessions:
+            recipe = library[session.recipe_id]
+            limit = household.effort_limit_for(session.day)
+            assert recipe.effort_minutes <= limit, (
+                f"{recipe.title} ({recipe.effort_minutes} min) on "
+                f"{session.day:%A}, limit {limit}"
+            )
+
+
+def test_weekend_days_get_a_longer_allowance():
+    from monica.seed import loader
+
+    household = loader.load_household()
+    sunday, tuesday = date(2026, 10, 11), date(2026, 10, 13)
+    assert household.effort_limit_for(sunday) == household.weekend_effort_limit
+    assert household.effort_limit_for(tuesday) == household.weeknight_effort_limit
+    assert household.weekend_effort_limit > household.weeknight_effort_limit
+
+
+def test_a_booked_weekend_loses_its_long_allowance():
+    """A free Saturday can take a braise; one with an all-day commitment cannot."""
+    from monica.models import DayLoad
+
+    saturday = date(2026, 10, 17)
+    free = DayLoad(day=saturday)
+    booked = DayLoad(day=saturday, busy_minutes=480, event_count=1)
+    assert free.allowance(120) == 120
+    assert booked.allowance(120) == 15
+
+
+def test_over_limit_scores_badly_enough_to_lose():
+    from monica.graph.nodes.planner import _score
+    from monica.models import DayLoad
+    from monica.seed import loader
+
+    household = loader.load_household()
+    long_one = next(r for r in loader.load_recipes() if r.effort_minutes > 45)
+    tuesday = date(2026, 10, 13)
+
+    card = _score(long_one, tuesday, DayLoad(day=tuesday), household, [], [])
+    assert card.terms.get("over_day_limit", 0) < 0
+
+    sunday = date(2026, 10, 11)
+    weekend_card = _score(long_one, sunday, DayLoad(day=sunday), household, [], [])
+    assert "over_day_limit" not in weekend_card.terms
+    assert weekend_card.total > card.total
+
+
+def test_guardrail_catches_a_long_cook_forced_onto_a_weeknight():
+    """Backstop for when the pool leaves no alternative."""
+    from monica.models import CookSession, MealPlan
+    from monica.rules import dietary
+    from monica.seed import loader
+
+    household = loader.load_household()
+    library = {r.id: r for r in loader.load_recipes()}
+    long_one = next(r for r in library.values() if r.effort_minutes > 45)
+
+    tuesday = date(2026, 10, 13)
+    plan = MealPlan(week_start=WEEK, cook_sessions=[
+        CookSession(day=tuesday, recipe_id=long_one.id, covers=[tuesday])
+    ])
+    findings = [v for v in dietary.evaluate(plan, library, household)
+                if v.rule_id == "effort_fits_the_day"]
+    assert findings and findings[0].blocking
