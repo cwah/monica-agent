@@ -126,6 +126,7 @@ def build_context_node(
             dinner_block_minutes=household.dinner_block_minutes,
             ignore_patterns=household.ignore_event_patterns,
             trip_merge_gap_days=household.trip_merge_gap_days,
+            trip_patterns=household.trip_event_patterns,
         )
 
         history: list = []

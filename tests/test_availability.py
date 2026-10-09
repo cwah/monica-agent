@@ -394,3 +394,76 @@ def test_a_trip_is_invisible_without_looking_past_the_week():
 
     with_return = assess_week(WEEK, [out, back], trip_calendars=TRIPS)
     assert with_return.skip_week
+
+
+# --- travel without flights -------------------------------------------------
+
+PATTERNS = ["camping", "vacation", "road trip", "out of town"]
+
+
+def test_camping_marked_on_the_family_calendar_counts_as_travel():
+    """TripIt only syncs trips it has bookings for.
+
+    A camping weekend has no flights, so it never reaches the travel calendar -
+    the household is away and Monica has no idea. An all-day event saying so on
+    any calendar it reads closes that gap.
+    """
+    trip = all_day(WEEK + timedelta(days=1), 3,
+                   calendar="Family Shared Events", title="Camping - Bodega Bay")
+    week = assess_week(WEEK, [trip], trip_calendars=TRIPS, trip_patterns=PATTERNS)
+    assert len(week.trips) == 1
+    assert len(week.travel_days) == 3
+    assert week.skip_week
+
+
+def test_a_timed_event_mentioning_camping_is_not_a_trip():
+    """"Book campsite" at 2pm is an errand, not three days away."""
+    errand = timed(WEEK + timedelta(days=1), 14, 15,
+                   calendar="Family Shared Events", title="Book camping site")
+    week = assess_week(WEEK, [errand], trip_calendars=TRIPS, trip_patterns=PATTERNS)
+    assert week.trips == []
+    assert week.travel_days == []
+
+
+def test_titles_are_ignored_without_configured_patterns():
+    """Matching stays opt-in; without patterns only the travel calendar counts."""
+    trip = all_day(WEEK + timedelta(days=1), 3,
+                   calendar="Family Shared Events", title="Camping - Bodega Bay")
+    week = assess_week(WEEK, [trip], trip_calendars=TRIPS, trip_patterns=[])
+    assert week.trips == []
+
+
+def test_a_marked_trip_does_not_also_block_dinner_as_an_event():
+    """It is travel, counted once - not travel plus a dinner-time commitment."""
+    trip = all_day(WEEK + timedelta(days=1), 2,
+                   calendar="Family Shared Events", title="Camping - Bodega Bay")
+    week = assess_week(WEEK, [trip], trip_calendars=TRIPS, trip_patterns=PATTERNS)
+    assert week.blocked_evenings == []
+    assert len(week.travel_days) == 2
+
+
+def test_camping_and_flights_merge_into_the_week_verdict():
+    camping = all_day(WEEK + timedelta(days=1), 2,
+                      calendar="Family Shared Events", title="Camping - Bodega Bay")
+    flight = timed(WEEK + timedelta(days=4), 7, 12, calendar="Trips", title="SFO to ORD")
+    week = assess_week(WEEK, [camping, flight], trip_calendars=TRIPS,
+                       trip_patterns=PATTERNS, trip_merge_gap_days=2)
+    assert len(week.travel_days) >= 3
+    assert week.skip_week
+
+
+def test_an_all_day_trip_is_not_swallowed_by_a_nearby_flight():
+    """Camping Sun-Tue and a flight on Thursday are two trips, not one.
+
+    Clustering by proximity alone merged them into a single eight-day window,
+    which is wrong about the days in between - the household is home.
+    """
+    camping = all_day(WEEK, 3, calendar="Family Shared Events", title="Camping - Bodega Bay")
+    out = timed(WEEK + timedelta(days=4), 7, 12, calendar="Trips", title="SFO to ORD")
+    back = timed(WEEK + timedelta(days=7), 12, 17, calendar="Trips", title="ORD to SFO")
+
+    trips = assess_week(WEEK, [camping, out, back], trip_calendars=TRIPS,
+                        trip_patterns=PATTERNS, trip_merge_gap_days=10).trips
+    assert len(trips) == 2
+    assert trips[0].end == WEEK + timedelta(days=2)      # camping ends Tuesday
+    assert trips[1].start == WEEK + timedelta(days=4)    # flights start Thursday

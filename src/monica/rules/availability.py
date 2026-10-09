@@ -27,11 +27,25 @@ TRAVEL_DAYS_THAT_WRITE_OFF_A_WEEK = 3
 TRIP_LOOKAROUND_DAYS = 21
 
 
+def looks_like_travel(event: CalendarEvent, patterns: list[str]) -> bool:
+    """An all-day event whose title says the household is away.
+
+    Needed because the travel calendar only knows about trips with bookings:
+    TripIt syncs flights, so camping and road trips never appear. Restricted to
+    all-day events on purpose - "book campsite" at 2pm is an errand.
+    """
+    if not event.all_day or not patterns:
+        return False
+    lowered = (event.title or "").lower()
+    return any(pattern.lower() in lowered for pattern in patterns)
+
+
 def trips_from_events(
     events: list[CalendarEvent],
     trip_calendars: set[str],
     *,
     merge_gap_days: int = 10,
+    trip_patterns: list[str] | None = None,
 ) -> list[TripWindow]:
     """Group travel-calendar events into the trips they describe.
 
@@ -45,18 +59,33 @@ def trips_from_events(
     trips within the gap would merge, which errs toward not planning food for
     a week nobody is home.
     """
+    # An all-day travel event already states its span - "Camping, Fri to Sun"
+    # needs no inference. Only timed segments need joining, because a flight
+    # says nothing about when you come back.
+    whole_trips: list[TripWindow] = []
     segments: list[tuple[date, date, str]] = []
+
     for event in events:
-        if event.calendar not in trip_calendars:
+        on_travel_calendar = event.calendar in trip_calendars
+        marked = looks_like_travel(event, trip_patterns or [])
+        if not on_travel_calendar and not marked:
             continue
         days = event.days
-        if days:
+        if not days:
+            continue
+        if event.all_day:
+            whole_trips.append(TripWindow(start=days[0], end=days[-1], title=event.title))
+        else:
             segments.append((days[0], days[-1], event.title))
-    if not segments:
-        return []
 
+    if not segments:
+        return whole_trips
+
+    # Cluster the timed segments: an outbound and its return are one trip.
+    # Clustering only within this group keeps a camping weekend from being
+    # swallowed by a flight two days later.
     segments.sort()
-    trips: list[TripWindow] = []
+    clustered: list[TripWindow] = []
     start, end, title = segments[0]
     for next_start, next_end, next_title in segments[1:]:
         if (next_start - end).days <= merge_gap_days:
@@ -64,10 +93,11 @@ def trips_from_events(
             if next_title and next_title != title:
                 title = f"{title} / {next_title}"
         else:
-            trips.append(TripWindow(start=start, end=end, title=title))
+            clustered.append(TripWindow(start=start, end=end, title=title))
             start, end, title = next_start, next_end, next_title
-    trips.append(TripWindow(start=start, end=end, title=title))
-    return trips
+    clustered.append(TripWindow(start=start, end=end, title=title))
+
+    return sorted(whole_trips + clustered, key=lambda t: t.start)
 
 
 def shopping_weekend(week_start: date) -> list[date]:
@@ -94,13 +124,17 @@ def assess_week(
     dinner_block_minutes: int = 60,
     ignore_patterns: list[str] | None = None,
     trip_merge_gap_days: int = 10,
+    trip_patterns: list[str] | None = None,
 ) -> WeekAvailability:
     week_days = [week_start + timedelta(days=i) for i in range(7)]
     last_day = week_days[-1]
     ignore_patterns = ignore_patterns or []
 
     trips = trips_from_events(
-        events, trip_calendars or set(), merge_gap_days=trip_merge_gap_days
+        events,
+        trip_calendars or set(),
+        merge_gap_days=trip_merge_gap_days,
+        trip_patterns=trip_patterns,
     )
     travel_days = sorted({
         day for trip in trips for day in trip.days_within(week_start, last_day)
@@ -111,6 +145,7 @@ def assess_week(
         for day in week_days
         for event in events
         if event.calendar not in (trip_calendars or set())
+        and not looks_like_travel(event, trip_patterns or [])
         and not is_routine(event.title, ignore_patterns)
         and event.occupies_dinner(day, min_minutes=dinner_block_minutes)
     })

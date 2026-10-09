@@ -78,6 +78,17 @@ ignore_event_patterns:
 # return count as away.
 trip_merge_gap_days: 10
 
+# TripIt only syncs trips it has bookings for, so camping, road trips and
+# driving to family never reach the Trips calendar. Mark those as an ALL-DAY
+# event on any calendar Monica reads, with one of these words in the title.
+trip_event_patterns:
+  - camping
+  - vacation
+  - road trip
+  - out of town
+  - staying with
+  - away
+
 dietary_rules:
   - id: dairy_free
     kind: exclude

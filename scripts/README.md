@@ -147,6 +147,14 @@ closer together than `trip_merge_gap_days` become one window. Events are read
 three weeks either side of the planning week for the same reason: a return leg
 outside the week makes the trip invisible.
 
+**Travel without flights has to be marked.** The Trips calendar only contains
+what TripIt has bookings for — in practice, flight segments. Camping, road trips
+and driving to family never appear there, so the household is away and Monica has
+no idea. Add an **all-day** event on any calendar it reads with one of
+`trip_event_patterns` in the title ("Camping - Bodega Bay"). Matching is
+restricted to all-day events so "book campsite" at 2pm stays an errand, and the
+patterns are opt-in — empty means only the travel calendar counts.
+
 **Trips are identified by their calendar, not their titles.** TripIt has no
 usable API, so trips arrive as ordinary all-day events on a synced calendar;
 "Flight to Tokyo" on the family calendar is an event, not travel. All-day events
