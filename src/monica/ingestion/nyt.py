@@ -23,12 +23,12 @@ Put it in `.env` as `MONICA_NYT_COOKIE`; it expires every few weeks.
 
 from __future__ import annotations
 
+import html as html_mod
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, timezone
-
-import html as html_mod
+from datetime import UTC, date, datetime
+from typing import Self
 
 import httpx
 
@@ -71,8 +71,8 @@ def to_plain_text(body: str) -> str:
     itself. Leaving the markup in means the same note stored as plain text in
     Notion looks like a different note, and gets duplicated on every sync.
     """
-    text = re.sub(r"<br\s*/?>", "\n", body, flags=re.I)
-    text = re.sub(r"</p>\s*<p>", "\n\n", text, flags=re.I)
+    text = re.sub(r"<br\s*/?>", "\n", body, flags=re.IGNORECASE)
+    text = re.sub(r"</p>\s*<p>", "\n\n", text, flags=re.IGNORECASE)
     text = re.sub(r"<[^>]+>", "", text)
     text = html_mod.unescape(text)
     # Collapse runs of blank lines, keep single breaks.
@@ -83,7 +83,7 @@ def to_plain_text(body: str) -> str:
 def _to_date(value) -> date | None:
     """created_at is epoch milliseconds."""
     try:
-        return datetime.fromtimestamp(int(value) / 1000, tz=timezone.utc).date()
+        return datetime.fromtimestamp(int(value) / 1000, tz=UTC).date()
     except (TypeError, ValueError, OSError):
         return None
 
@@ -188,7 +188,7 @@ class NytCookingClient:
     def close(self) -> None:
         self._client.close()
 
-    def __enter__(self) -> "NytCookingClient":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc) -> None:

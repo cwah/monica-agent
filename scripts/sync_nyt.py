@@ -25,15 +25,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from notion_client import Client  # noqa: E402
+from notion_client import Client
 
-from monica.config import settings  # noqa: E402
-from monica.ingestion.nyt import (  # noqa: E402
+from monica.config import settings
+from monica.ingestion.nyt import (
     NotAuthenticated,
     NytCookingClient,
     recipe_id_from_url,
 )
-from monica.integrations.notion.repository import (  # noqa: E402
+from monica.integrations.notion.repository import (
     NotionRecipeRepository,
     _merge_modifications,
 )

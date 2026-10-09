@@ -46,7 +46,7 @@ def import_pdf_folder(
         repo = recipe_repository(Client(auth=settings.notion_token))
         try:
             existing = {r.id for r in repo.list_recipes()}
-        except Exception:  # noqa: BLE001 - worst case we re-upsert, which is idempotent
+        except Exception:
             log.exception("could not list existing recipes; importing without a skip list")
 
     results: list[ImportResult] = []
@@ -78,7 +78,7 @@ def import_pdf_folder(
                         stars=Decimal(str(stars)), review_count=count, checked_on=date.today()
                     )
                 })
-        except Exception as exc:  # noqa: BLE001 - one bad file must not stop the batch
+        except Exception as exc:
             log.exception("could not parse %s", pdf)
             results.append(ImportResult(pdf, "failed", detail=str(exc)[:160]))
             continue

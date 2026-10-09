@@ -66,7 +66,7 @@ class Season(str, Enum):
     YEAR_ROUND = "year_round"
 
     @classmethod
-    def for_month(cls, month: int) -> "Season":
+    def for_month(cls, month: int) -> Season:
         if month in (3, 4, 5):
             return cls.SPRING
         if month in (6, 7, 8):

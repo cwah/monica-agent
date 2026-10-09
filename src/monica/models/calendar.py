@@ -46,8 +46,7 @@ class CalendarEvent(BaseModel):
         """
         first = self.start.date()
         last = (self.end.date() - timedelta(days=1)) if self.all_day else self.end.date()
-        if last < first:
-            last = first
+        last = max(last, first)
         return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
     def dinner_overlap_minutes(self, day: date) -> int:

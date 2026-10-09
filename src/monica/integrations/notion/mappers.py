@@ -19,13 +19,11 @@ from ...models import (
     Cuisine,
     Ingredient,
     Protein,
-    Quantity,
     Recipe,
     ReheatQuality,
     Season,
     SourceRating,
     SourceType,
-    Unit,
     Vessel,
 )
 from ...models.recipe import HouseholdModification
@@ -241,7 +239,7 @@ def parse_modifications_callout(blocks: list[dict]) -> list[HouseholdModificatio
 #: The callout renders a note as "<text>  (YYYY-MM-DD)". Reading that back as
 #: part of the note makes the same note from another source look different, so
 #: the date has to come off again - otherwise every sync re-adds what it has.
-_TRAILING_DATE = re.compile(r"^(?P<body>.*?)\s*\((?P<when>\d{4}-\d{2}-\d{2})\)\s*$", re.S)
+_TRAILING_DATE = re.compile(r"^(?P<body>.*?)\s*\((?P<when>\d{4}-\d{2}-\d{2})\)\s*$", re.DOTALL)
 
 
 def _split_trailing_date(text: str) -> tuple[str, date | None]:

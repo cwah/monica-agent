@@ -17,9 +17,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from monica.config import settings  # noqa: E402
-from monica.rules.availability import TRIP_LOOKAROUND_DAYS, assess_week  # noqa: E402
-from monica.seed import loader  # noqa: E402
+from monica.config import settings
+from monica.rules.availability import TRIP_LOOKAROUND_DAYS, assess_week
+from monica.seed import loader
 
 
 def next_sunday(today: date | None = None) -> date:

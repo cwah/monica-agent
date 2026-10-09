@@ -167,7 +167,7 @@ def test_rejoin_leaves_ordinary_hyphenated_prose_alone():
 
 
 def test_the_article_url_wins_over_the_print_plugin(tmp_path, monkeypatch):
-    import monica.ingestion.pdf as pdf
+    from monica.ingestion import pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: (
         "https://site.com/wprm_print/thing#\nhttps://site.com/real-recipe/", 1))
@@ -181,7 +181,7 @@ def test_a_lone_print_url_is_kept_exactly_as_printed(tmp_path, monkeypatch):
     path, so ".../wprm_print/47112" does not become ".../47112". The print link
     works; the guess does not.
     """
-    import monica.ingestion.pdf as pdf
+    from monica.ingestion import pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: (
         "https://site.com/wprm_print/47112#", 1))
@@ -264,28 +264,28 @@ def test_modifications_are_included_when_inferring():
 # --- published ratings ------------------------------------------------------
 
 def test_rating_is_read_from_the_printed_page(tmp_path, monkeypatch):
-    import monica.ingestion.pdf as pdf
+    from monica.ingestion import pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: ("4.90 from 423 votes", 1))
     assert pdf.extract_rating(tmp_path / "x.pdf") == (4.9, 423)
 
 
 def test_rating_handles_whole_numbers_and_thousands(tmp_path, monkeypatch):
-    import monica.ingestion.pdf as pdf
+    from monica.ingestion import pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: ("5 from 1,204 ratings", 1))
     assert pdf.extract_rating(tmp_path / "x.pdf") == (5.0, 1204)
 
 
 def test_missing_rating_is_none_not_a_guess(tmp_path, monkeypatch):
-    import monica.ingestion.pdf as pdf
+    from monica.ingestion import pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: ("a recipe with no rating", 1))
     assert pdf.extract_rating(tmp_path / "x.pdf") is None
 
 
 def test_implausible_ratings_are_rejected(tmp_path, monkeypatch):
-    import monica.ingestion.pdf as pdf
+    from monica.ingestion import pdf
 
     monkeypatch.setattr(pdf, "extract_text", lambda p: ("12 from 4 votes", 1))
     assert pdf.extract_rating(tmp_path / "x.pdf") is None

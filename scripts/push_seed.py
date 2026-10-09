@@ -19,15 +19,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from notion_client import Client  # noqa: E402
+from notion_client import Client
 
-from monica.config import settings  # noqa: E402
-from monica.integrations.notion import mappers  # noqa: E402
-from monica.integrations.notion.repository import (  # noqa: E402
+from monica.config import settings
+from monica.integrations.notion import mappers
+from monica.integrations.notion.repository import (
     NotionRecipeRepository,
     resolve_data_source,
 )
-from monica.seed import loader  # noqa: E402
+from monica.seed import loader
 
 DRY = "--dry-run" in sys.argv
 

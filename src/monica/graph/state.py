@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 
 from ..models import (
     BusySlot,
-    WeekAvailability,
     DayLoad,
     GroceryList,
     HouseholdProfile,
@@ -22,6 +21,7 @@ from ..models import (
     PantrySnapshot,
     Recipe,
     RuleViolation,
+    WeekAvailability,
 )
 
 

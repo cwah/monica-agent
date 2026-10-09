@@ -29,11 +29,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from notion_client import Client  # noqa: E402
-from notion_client.errors import APIResponseError  # noqa: E402
+from notion_client import Client
+from notion_client.errors import APIResponseError
 
-from monica.config import settings  # noqa: E402
-from monica.models import (  # noqa: E402
+from monica.config import settings
+from monica.models import (
     Cuisine,
     GroceryCategory,
     PlanStatus,

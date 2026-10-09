@@ -13,7 +13,7 @@ so `StapleRule.is_due` is doing empirical work, not guessing.
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import date
 
 from pydantic import BaseModel, Field
 

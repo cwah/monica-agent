@@ -24,8 +24,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from monica.graph.orchestrator import Orchestrator  # noqa: E402
-from monica.integrations.memory import (  # noqa: E402
+from monica.graph.orchestrator import Orchestrator
+from monica.integrations.memory import (
     InMemoryHouseholdRepository,
     InMemoryPantryRepository,
     InMemoryPlanRepository,
@@ -33,7 +33,7 @@ from monica.integrations.memory import (  # noqa: E402
     RecordingApprover,
     StaticCalendar,
 )
-from monica.models import Protein  # noqa: E402
+from monica.models import Protein
 
 WEEKS = int(next((a for a in sys.argv[1:] if a.isdigit()), 8))
 USE_NOTION = "--notion" in sys.argv

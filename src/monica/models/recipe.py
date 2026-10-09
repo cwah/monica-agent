@@ -30,7 +30,7 @@ from .enums import (
     SourceType,
     Vessel,
 )
-from .quantity import Quantity, Unit
+from .quantity import Quantity
 from .types import UrlStr
 
 
@@ -55,7 +55,7 @@ class Ingredient(BaseModel):
     #: Pantry staples we assume are on hand and omit from the list unless empty.
     assumed_staple: bool = False
 
-    def scaled(self, factor: Decimal | float) -> "Ingredient":
+    def scaled(self, factor: Decimal | float) -> Ingredient:
         return self.model_copy(update={"quantity": self.quantity.scaled(factor)})
 
     @property
@@ -196,7 +196,7 @@ class Recipe(BaseModel):
                 return mod.override_servings
         return self.servings
 
-    def resolved(self, scale: Decimal | float = 1) -> "ResolvedRecipe":
+    def resolved(self, scale: Decimal | float = 1) -> ResolvedRecipe:
         """Apply modifications in order, then scale.
 
         Order matters: replacements and removals act on the base list, additions
@@ -238,8 +238,10 @@ class Recipe(BaseModel):
         parts = [
             f"# {self.title}",
             f"Source: {self.source_url or 'manual entry'}",
-            f"Yields {self.servings} | {self.active_minutes or '?'} min active "
-            f"| {self.vessel.value} | {self.cuisine.value}",
+            (
+                f"Yields {self.servings} | {self.active_minutes or '?'} min active "
+                f"| {self.vessel.value} | {self.cuisine.value}"
+            ),
             f"Reheats: {self.reheat_quality.value}",
             "",
             "## Base ingredients (as published - do not alter)",

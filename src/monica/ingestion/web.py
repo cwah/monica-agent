@@ -18,8 +18,8 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 
-from ..models import Cuisine, Recipe, ReheatQuality, SourceRating, SourceType, Vessel
 from ..integrations.protocols import LLMPort
+from ..models import Cuisine, Recipe, ReheatQuality, SourceRating, SourceType, Vessel
 from .normalize import parse_ingredient_line
 
 log = logging.getLogger(__name__)

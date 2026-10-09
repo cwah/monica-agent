@@ -1,0 +1,151 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+Monica is a weekly meal-planning agent for one household: it plans dinners from a
+recipe library, enforces dietary rules, computes a grocery list split across the
+store's order windows, and gates on human approval.
+
+## Commands
+
+```bash
+python -m venv .venv && .venv/bin/pip install -e ".[dev]"
+
+.venv/bin/python demo.py                              # whole graph, seed data, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 160 tests, ~5s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
+PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
+.venv/bin/ruff check src tests scripts              # clean; keep it that way
+```
+
+`PYTHONPATH=src` is needed because `pyproject.toml` sets it for pytest but not
+for direct interpreter runs. Scripts insert it themselves.
+
+Several dependencies have been declared in `pyproject.toml` but missing from the
+venv (`langgraph-checkpoint-sqlite`, `pillow`, the Google client, `ruff`), each
+discovered as a runtime failure. Re-run the install above rather than chasing
+them one at a time.
+
+`scripts/README.md` is the operator runbook: every script, what it reads and
+writes, what it needs in `.env`, and a troubleshooting table.
+`scripts/evaluate.py N` measures plan quality over N weeks and is the fastest
+way to see whether a scoring change helped.
+
+## Architecture
+
+**The graph** (`graph/orchestrator.py`) is six LangGraph nodes:
+
+```
+context_retriever -> meal_planner -> guardrail -> grocery_calculator -> approval_gate
+                          ^              |                                   |
+                          +-- prepare_revision <--+                          v
+                          +--------------------------- rejected ------------ END
+```
+
+Two bounded loops: the guardrail can send a plan back (`MAX_REVISIONS = 3`, then
+it escalates to the human rather than spinning), and a human rejection does the
+same with the rejected recipe excluded.
+
+**Selection is deterministic, not LLM-driven.** `graph/nodes/planner.py` scores
+every (day, recipe) pair with module-level weights and prints the breakdown into
+the trace. The LLM writes rationale prose *after* the decision, and does recipe
+parsing and vision — jobs where a wrong answer is cosmetic or reviewable. Ties
+are broken by a total order (`_rank`), because score alone is not one and
+identical data was producing different weeks depending on repository iteration
+order.
+
+**Adapters are Protocols** (`integrations/protocols.py`). The graph never
+imports `notion_client` or `googleapiclient`. `integrations/memory.py` holds
+in-memory implementations; every test drives the real graph over those, so the
+suite is offline and fast. `wire.py` builds a live Orchestrator and substitutes
+stubs for whatever is unconfigured, reporting which half is real.
+
+**Eligibility vs scoring.** `graph/nodes/context.py` filters the candidate set
+and records a reason per rejection; everything else is a scoring preference in
+the planner. Getting this boundary wrong is the recurring bug in this codebase —
+making seasonality, reheat quality, or full meal-completeness a *gate* has each
+time collapsed the eligible pool and produced near-forced plans. Eligibility
+requires a protein (in the dish or in `serve_with`); completeness is a bonus.
+
+**Rules are data.** `household.yaml` holds dietary rules and thresholds;
+`rules/dietary.py` and `rules/availability.py` evaluate them. Adding "no
+shellfish" is a config change. Hard violations force a replan, soft ones become
+advisories carried to the human.
+
+### Things that are the way they are for a reason
+
+- **Base recipes are never edited.** Household tweaks live in a separate
+  `HouseholdModification` list (`models/recipe.py`), mirroring the Notion callout.
+  `Recipe.resolved(scale)` applies them; the grocery calculator only ever sees
+  the resolved form. Re-ingesting from a source must not clobber human notes, so
+  `upsert_recipe` **merges** modifications — deduplicated on text with
+  whitespace, unicode fractions and punctuation folded, because the same note is
+  written `1/2` in one place and `½` in another.
+- **Count and mass are never interconverted.** `models/quantity.py` refuses to
+  add cloves to heads and the line is split and flagged `needs_review` rather
+  than guessing a conversion.
+- **Reheat quality is first-class.** Every cook is a double batch eaten over two
+  nights, so a dish that reheats badly is a real constraint — but a preference,
+  not a gate (the aim is roughly one keeper a week).
+- **`effort_minutes`, not prep time.** No recipe site publishes hands-on time;
+  NYT's "Prep Time" is pre-cooking chopping and reads as 5 minutes for a
+  half-hour dish. `active_minutes` is left empty on import and only set by a
+  human; elapsed time is the fallback. Ceilings are per-day
+  (`weeknight_effort_limit` 45, `weekend_effort_limit` 120).
+- **Writes are idempotent per week.** `save_plan` finds the week's page and
+  updates it; grocery rows carry a `Week Start` tag and are archived and
+  rewritten. Replanning used to leave a second copy of everything behind.
+- **`list_recipes` refuses a partial library.** Reading one recipe is several
+  requests and Notion times out intermittently; silently returning 35 of 37
+  recipes means planning from whatever loaded, with a slightly worse plan as the
+  only symptom.
+
+### External services, and their traps
+
+- **Notion uses the 2025 API**: a database contains *data sources*, and the data
+  source holds the schema and answers queries. `databases.create(properties=…)`
+  is accepted and silently ignored — `bootstrap_notion.py` applies the schema via
+  `data_sources.update` and reads back the count rather than trusting the call.
+  Pages are created with a `data_source_id` parent.
+- **Checkpoint serialization is strict.** The approval node interrupts, so every
+  run is msgpack-serialized and read back. Any new domain type reaching graph
+  state must be registered in `graph/serde.py`, and `HttpUrl` cannot appear in
+  one (hence `models/types.py:UrlStr`). Use a durable checkpointer in production;
+  a human may take hours to approve.
+- **Google marks TripIt's output "show as free".** Filtering transparent events
+  discards the all-day trip summaries that are the only reliable record of a
+  trip. Events carry `shows_as_free`; the dinner rule ignores them, travel
+  detection does not. Events are read three weeks either side of the planning
+  week, because a trip's return leg outside the week makes the trip invisible.
+  Event times are normalised to local naive — every rule is about the clock on
+  the wall, and Google mixes aware and naive datetimes.
+- **NYT Cooking** has no public API. Private notes come from
+  `/api/v2/recipes/{id}/private_notes` with the user's own cookie and a `Referer`
+  header (missing it returns a 403 that reads exactly like an expired session).
+  Scraping the rendered page is not an option: the notes panel hydrates seconds
+  after load, so a short read returns an empty list indistinguishable from "no
+  notes", and writing that back erases real notes. Star ratings and the COOKED
+  badge are exposed by no endpoint; `log_cook.py` owns those.
+- **Several recipe sites refuse automated fetching, and some ask not to be
+  crawled.** The Woks of Life, RecipeTin Eats and NYT Cooking disallow
+  `anthropic-ai` and `Claude-Web` in robots.txt; others return Cloudflare 403s.
+  Do not work around either. The PDF route exists for exactly this: a page
+  printed from the user's own browser keeps its text layer, so quantities are
+  exact characters rather than an OCR guess.
+
+## Working in this repo
+
+- `seed/` is the source of truth for household config and the starting recipe
+  library, and doubles as the test fixture, so schema drift fails loudly.
+  `seed/local.yaml` is gitignored and deep-merged over `household.yaml` for
+  anything private.
+- **Tests that assert the absence of a specific recipe, or depend on which
+  recipes the planner happens to pick, stop testing anything the moment scoring
+  or the library changes.** This has already happened twice. Construct the
+  situation the test is about.
+- Any test calling `wire.build()` inherits the real `.env` unless it opts out —
+  see the `offline` fixture in `tests/test_wire.py`. One suite silently started
+  writing to the live Notion workspace this way.
+- After changing scoring or eligibility, run `scripts/evaluate.py 8` and read the
+  exclusion reasons before and after. Several "improvements" have emptied the
+  candidate pool without failing a single test.

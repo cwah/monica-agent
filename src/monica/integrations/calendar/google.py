@@ -90,7 +90,7 @@ class GoogleCalendar:
         calendar_ids: list[str] | None = None,
         *,
         calendar_names: list[str] | None = None,
-    ) -> "GoogleCalendar":
+    ) -> GoogleCalendar:
         from google.auth.transport.requests import Request
         from google.oauth2.credentials import Credentials
         from google_auth_oauthlib.flow import InstalledAppFlow
@@ -133,7 +133,7 @@ class GoogleCalendar:
                     )
                     .execute()
                 )
-            except Exception:  # noqa: BLE001 - one calendar failing is not fatal
+            except Exception:
                 log.exception("calendar %s unavailable", name)
                 continue
             # Deliberately no transparency filter here. TripIt marks every
@@ -217,7 +217,7 @@ class GoogleCalendar:
                     )
                     .execute()
                 )
-            except Exception:  # noqa: BLE001 - a calendar outage must not block planning
+            except Exception:
                 log.exception("calendar %s unavailable; planning without it", calendar_id)
                 continue
 
