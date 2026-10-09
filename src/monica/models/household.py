@@ -124,6 +124,11 @@ class HouseholdProfile(BaseModel):
     #: Flight segments arrive separately; events on a travel calendar closer
     #: together than this are one trip, so the days between them count as away.
     trip_merge_gap_days: int = 10
+    #: Titles that mean "away" on ANY calendar read, not just the travel one.
+    #: TripIt only syncs trips it has bookings for, so camping, road trips and
+    #: driving to family never reach the travel calendar at all. Matching is
+    #: restricted to all-day events, so "book campsite" at 2pm is not a trip.
+    trip_event_patterns: list[str] = Field(default_factory=list)
 
     dietary_rules: list[DietaryRule] = Field(default_factory=list)
     store: StoreProfile = Field(default_factory=StoreProfile)
