@@ -136,10 +136,12 @@ class GoogleCalendar:
             except Exception:  # noqa: BLE001 - one calendar failing is not fatal
                 log.exception("calendar %s unavailable", name)
                 continue
-            for event in response.get("items", []):
-                if event.get("transparency") == "transparent":
-                    continue  # marked "free"
-                out.append((name, event))
+            # Deliberately no transparency filter here. TripIt marks every
+            # event it syncs as "free", including the all-day summaries that
+            # are the only reliable record of a trip - dropping them meant a
+            # camping weekend was invisible. The flag is carried on the event
+            # so the dinner rule can still ignore non-commitments.
+            out.extend((name, event) for event in response.get("items", []))
         return out
 
     @staticmethod
@@ -171,7 +173,12 @@ class GoogleCalendar:
                     continue
                 parsed.append(
                     CalendarEvent(
-                        start=begin, end=finish, title=title, calendar=name, all_day=True
+                        start=begin,
+                        end=finish,
+                        title=title,
+                        calendar=name,
+                        all_day=True,
+                        shows_as_free=event.get("transparency") == "transparent",
                     )
                 )
                 continue
@@ -186,6 +193,7 @@ class GoogleCalendar:
                     end=self._local_naive(finish),
                     title=title,
                     calendar=name,
+                    shows_as_free=event.get("transparency") == "transparent",
                 )
             )
         return parsed
@@ -215,7 +223,7 @@ class GoogleCalendar:
 
             for event in response.get("items", []):
                 if event.get("transparency") == "transparent":
-                    continue  # marked "free"
+                    continue  # busyness is about committed time only
                 slots.extend(_to_slots(event, start, end))
 
         return slots

@@ -292,7 +292,13 @@ def test_events_are_tagged_with_their_calendar():
     assert len(events[0].days) == 3  # Google's all-day end is exclusive
 
 
-def test_events_marked_free_are_ignored():
+def test_free_events_are_returned_but_flagged():
+    """Dropping them at the adapter hid every trip.
+
+    TripIt marks everything it syncs as "show as free", including the all-day
+    summary that is the only record of a camping weekend. So the adapter keeps
+    them and records the flag; the dinner rule is what ignores them.
+    """
     from monica.integrations.calendar.google import GoogleCalendar
 
     service = FakeGoogle(
@@ -300,13 +306,50 @@ def test_events_marked_free_are_ignored():
         {"kids@g": [
             {"summary": "Busy", "start": {"dateTime": "2026-11-03T18:00:00+00:00"},
              "end": {"dateTime": "2026-11-03T19:00:00+00:00"}},
-            {"summary": "Free", "transparency": "transparent",
+            {"summary": "Pencilled in", "transparency": "transparent",
              "start": {"dateTime": "2026-11-03T18:00:00+00:00"},
              "end": {"dateTime": "2026-11-03T19:00:00+00:00"}},
         ]},
     )
     cal = GoogleCalendar(service, calendar_names=["Kids"])
-    assert [e.title for e in cal.events(date(2026, 11, 1), date(2026, 11, 30))] == ["Busy"]
+    events = cal.events(date(2026, 11, 1), date(2026, 11, 30))
+    assert {e.title for e in events} == {"Busy", "Pencilled in"}
+    assert {e.title: e.shows_as_free for e in events} == {"Busy": False, "Pencilled in": True}
+
+
+def test_an_event_shown_as_free_does_not_block_dinner():
+    monday = WEEK + timedelta(days=1)
+    pencilled = timed(monday, 18, 20, title="Maybe drinks")
+    pencilled = pencilled.model_copy(update={"shows_as_free": True})
+    week = assess_week(WEEK, [pencilled], trip_calendars=TRIPS, dinner_block_minutes=60)
+    assert week.blocked_evenings == []
+
+
+def test_a_trip_summary_shown_as_free_still_counts_as_travel():
+    """TripIt marks its trip summaries free; they are still travel."""
+    trip = all_day(WEEK + timedelta(days=1), 3, title="Camping in Bodega Bay, CA")
+    trip = trip.model_copy(update={"shows_as_free": True})
+    week = assess_week(WEEK, [trip], trip_calendars=TRIPS)
+    assert len(week.travel_days) == 3
+    assert week.skip_week
+
+
+def test_bookings_inside_a_trip_summary_are_not_a_second_trip():
+    """TripIt syncs check-ins and rental cars alongside the trip summary.
+
+    Clustering those as segments would merge a camping weekend with the flight
+    that follows it two days later.
+    """
+    summary = all_day(WEEK + timedelta(days=1), 3, title="Camping in Bodega Bay, CA")
+    checkin = timed(WEEK + timedelta(days=1), 21, 22, calendar="Trips", title="Check-in: Sonoma")
+    rental = timed(WEEK + timedelta(days=3), 16, 17, calendar="Trips", title="Drop Off Rental Car")
+    later_flight = timed(WEEK + timedelta(days=5), 7, 12, calendar="Trips", title="SFO to ORD")
+
+    trips = assess_week(WEEK, [summary, checkin, rental, later_flight],
+                        trip_calendars=TRIPS, trip_merge_gap_days=10).trips
+    assert len(trips) == 2
+    assert trips[0].end == WEEK + timedelta(days=3)
+    assert trips[1].start == WEEK + timedelta(days=5)
 
 
 # --- calibration against a real calendar ------------------------------------
