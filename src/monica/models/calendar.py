@@ -46,20 +46,25 @@ class CalendarEvent(BaseModel):
             last = first
         return [first + timedelta(days=i) for i in range((last - first).days + 1)]
 
-    def occupies_dinner(self, day: date) -> bool:
-        """True when this event overlaps 5-8pm on `day`.
+    def dinner_overlap_minutes(self, day: date) -> int:
+        """How much of 5-8pm on `day` this event consumes.
 
-        An all-day event does not block dinner by itself - a birthday or a
-        deadline marked all-day does not stop you cooking. Travel is handled
-        separately and deliberately.
+        Presence in the window is not enough to displace dinner: a 30-minute
+        daycare pickup at 5pm clips the edge of it every single weekday, and
+        treating that as "eating out" left two free evenings in a normal week.
+
+        An all-day event contributes nothing here - a birthday or a deadline
+        does not stop you cooking. Travel is handled separately.
         """
-        if self.all_day:
-            return False
-        if day not in self.days:
-            return False
+        if self.all_day or day not in self.days:
+            return 0
         window_start = datetime.combine(day, DINNER_START, tzinfo=self.start.tzinfo)
         window_end = datetime.combine(day, DINNER_END, tzinfo=self.start.tzinfo)
-        return self.start < window_end and self.end > window_start
+        overlap = min(self.end, window_end) - max(self.start, window_start)
+        return max(0, int(overlap.total_seconds() // 60))
+
+    def occupies_dinner(self, day: date, *, min_minutes: int = 1) -> bool:
+        return self.dinner_overlap_minutes(day) >= min_minutes
 
 
 class TripWindow(BaseModel):

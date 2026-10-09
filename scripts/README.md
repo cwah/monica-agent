@@ -134,6 +134,19 @@ nights are not cooked for, and leftovers are not counted against them either: a
 Monday cook does not cover Tuesday if Tuesday is spoken for. Fewer free evenings
 means fewer cooks — four free evenings carry two double batches, not three.
 
+**Short events do not count.** An event must consume at least
+`dinner_block_minutes` (default 60) of the 5-8pm window. A 30-minute daycare
+pickup at 5pm clips the edge of it every weekday; counting that left two free
+evenings in an ordinary week. `ignore_event_patterns` additionally exempts
+routine titles however long they run.
+
+**Flight segments are grouped into trips.** TripIt syncs an outbound and a
+return, not the trip between them — read literally that is two one-day trips
+with the household mysteriously home in the middle. Travel-calendar events
+closer together than `trip_merge_gap_days` become one window. Events are read
+three weeks either side of the planning week for the same reason: a return leg
+outside the week makes the trip invisible.
+
 **Trips are identified by their calendar, not their titles.** TripIt has no
 usable API, so trips arrive as ordinary all-day events on a synced calendar;
 "Flight to Tokyo" on the family calendar is an event, not travel. All-day events

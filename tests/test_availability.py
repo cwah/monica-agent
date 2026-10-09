@@ -206,3 +206,191 @@ def test_the_trace_explains_what_the_calendar_did():
     joined = " ".join(context.detail["calendar"])
     assert "Overnight" in joined
     assert "booked over dinner" in joined
+
+
+# --- Google adapter, against a fake service ---------------------------------
+
+class FakeGoogle:
+    """Just enough of the Calendar v3 service."""
+
+    def __init__(self, calendars: dict[str, str], events_by_id=None):
+        self._calendars = calendars
+        self._events = events_by_id or {}
+        outer = self
+
+        class _CalendarList:
+            def list(self, pageToken=None):
+                return self
+
+            def execute(self):
+                return {"items": [
+                    {"id": cid, "summary": name} for name, cid in outer._calendars.items()
+                ]}
+
+        class _Events:
+            def list(self, calendarId, **kw):
+                self._id = calendarId
+                return self
+
+            def execute(self):
+                return {"items": outer._events.get(self._id, [])}
+
+        self._cl, self._ev = _CalendarList(), _Events()
+
+    def calendarList(self):
+        return self._cl
+
+    def events(self):
+        return self._ev
+
+
+def test_calendars_are_resolved_by_display_name():
+    from monica.integrations.calendar.google import GoogleCalendar
+
+    service = FakeGoogle({"Finn": "finn@g", "Trips": "trips@g", "Work": "work@g"})
+    cal = GoogleCalendar(service, calendar_names=["Finn", "Trips"])
+    assert cal.resolve() == {"Finn": "finn@g", "Trips": "trips@g"}
+
+
+def test_name_matching_ignores_case():
+    from monica.integrations.calendar.google import GoogleCalendar
+
+    service = FakeGoogle({"Family Shared Events": "fam@g"})
+    cal = GoogleCalendar(service, calendar_names=["family shared events"])
+    assert cal.resolve() == {"Family Shared Events": "fam@g"}
+
+
+def test_an_unknown_calendar_name_raises():
+    """A missing calendar is indistinguishable from an empty one otherwise.
+
+    Silently reading nothing from the Trips calendar would look exactly like a
+    week with no travel - and that is the week you shop for and then leave.
+    """
+    from monica.integrations.calendar.google import GoogleCalendar
+
+    service = FakeGoogle({"Finn": "finn@g"})
+    cal = GoogleCalendar(service, calendar_names=["Finn", "Trips"])
+    with pytest.raises(LookupError) as exc:
+        cal.resolve()
+    assert "Trips" in str(exc.value)
+    assert "Finn" in str(exc.value)
+
+
+def test_events_are_tagged_with_their_calendar():
+    from monica.integrations.calendar.google import GoogleCalendar
+
+    service = FakeGoogle(
+        {"Trips": "trips@g"},
+        {"trips@g": [{"summary": "Portland",
+                      "start": {"date": "2026-11-06"}, "end": {"date": "2026-11-09"}}]},
+    )
+    cal = GoogleCalendar(service, calendar_names=["Trips"])
+    events = cal.events(date(2026, 11, 1), date(2026, 11, 30))
+    assert len(events) == 1
+    assert events[0].calendar == "Trips"
+    assert events[0].all_day
+    assert len(events[0].days) == 3  # Google's all-day end is exclusive
+
+
+def test_events_marked_free_are_ignored():
+    from monica.integrations.calendar.google import GoogleCalendar
+
+    service = FakeGoogle(
+        {"Finn": "finn@g"},
+        {"finn@g": [
+            {"summary": "Busy", "start": {"dateTime": "2026-11-03T18:00:00+00:00"},
+             "end": {"dateTime": "2026-11-03T19:00:00+00:00"}},
+            {"summary": "Free", "transparency": "transparent",
+             "start": {"dateTime": "2026-11-03T18:00:00+00:00"},
+             "end": {"dateTime": "2026-11-03T19:00:00+00:00"}},
+        ]},
+    )
+    cal = GoogleCalendar(service, calendar_names=["Finn"])
+    assert [e.title for e in cal.events(date(2026, 11, 1), date(2026, 11, 30))] == ["Busy"]
+
+
+# --- calibration against a real calendar ------------------------------------
+
+def test_a_short_errand_at_five_does_not_displace_dinner():
+    """Daycare pickup is 17:00-17:30 every weekday.
+
+    Counting any overlap at all left two free evenings in an ordinary week,
+    which is plainly wrong - a 30-minute pickup is not eating out.
+    """
+    monday = WEEK + timedelta(days=1)
+    pickup = CalendarEvent(
+        start=datetime.combine(monday, datetime.min.time()).replace(hour=17),
+        end=datetime.combine(monday, datetime.min.time()).replace(hour=17, minute=30),
+        title="Daycare pickup",
+        calendar="Finn",
+    )
+    assert pickup.dinner_overlap_minutes(monday) == 30
+    week = assess_week(WEEK, [pickup], trip_calendars=TRIPS, dinner_block_minutes=60)
+    assert week.blocked_evenings == []
+
+
+def test_a_real_evening_out_still_blocks():
+    wednesday = WEEK + timedelta(days=3)
+    show = CalendarEvent(
+        start=datetime.combine(wednesday, datetime.min.time()).replace(hour=19),
+        end=datetime.combine(wednesday, datetime.min.time()).replace(hour=22),
+        title="Reel Rock 20",
+        calendar="Family Shared Events",
+    )
+    assert show.dinner_overlap_minutes(wednesday) == 60
+    week = assess_week(WEEK, [show], trip_calendars=TRIPS, dinner_block_minutes=60)
+    assert week.blocked_evenings == [wednesday]
+
+
+def test_routine_titles_never_block_however_long():
+    tuesday = WEEK + timedelta(days=2)
+    long_pickup = timed(tuesday, 17, 19, calendar="Finn", title="Daycare pickup")
+    week = assess_week(
+        WEEK, [long_pickup], trip_calendars=TRIPS,
+        dinner_block_minutes=60, ignore_patterns=["daycare"],
+    )
+    assert week.blocked_evenings == []
+
+
+def test_flight_segments_become_one_trip():
+    """TripIt syncs flights, not trips.
+
+    An outbound on Thursday and a return on Sunday is one trip covering the
+    days between - read literally it is two one-day trips with the household
+    mysteriously home in the middle.
+    """
+    out = timed(WEEK + timedelta(days=4), 7, 12, calendar="Trips", title="SFO to ORD")
+    back = timed(WEEK + timedelta(days=7), 12, 17, calendar="Trips", title="ORD to SFO")
+    week = assess_week(WEEK, [out, back], trip_calendars=TRIPS)
+
+    assert len(week.trips) == 1
+    assert week.trips[0].start == WEEK + timedelta(days=4)
+    assert week.trips[0].end == WEEK + timedelta(days=7)
+    assert week.skip_week
+    assert "3 days travelling" in week.skip_reason
+
+
+def test_distant_trips_are_not_merged():
+    out = timed(WEEK, 7, 12, calendar="Trips", title="Trip one")
+    much_later = timed(WEEK + timedelta(days=40), 7, 12, calendar="Trips", title="Trip two")
+    trips = assess_week(WEEK, [out, much_later], trip_calendars=TRIPS,
+                        trip_merge_gap_days=10).trips
+    assert len(trips) == 2
+
+
+def test_a_trip_is_invisible_without_looking_past_the_week():
+    """The return leg falls outside the planning week.
+
+    Fetching only the week finds the outbound, calls it a one-day trip, and
+    plans meals for days nobody is home. This is why the context node reads a
+    wider window than it plans for.
+    """
+    out = timed(WEEK + timedelta(days=4), 7, 12, calendar="Trips", title="SFO to ORD")
+    back = timed(WEEK + timedelta(days=7), 12, 17, calendar="Trips", title="ORD to SFO")
+
+    week_only = assess_week(WEEK, [out], trip_calendars=TRIPS)
+    assert not week_only.skip_week
+    assert len(week_only.travel_days) == 1
+
+    with_return = assess_week(WEEK, [out, back], trip_calendars=TRIPS)
+    assert with_return.skip_week

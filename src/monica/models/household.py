@@ -115,6 +115,16 @@ class HouseholdProfile(BaseModel):
     min_source_stars: Decimal = Decimal("4.5")
     min_source_reviews: int = 100
 
+    #: Minutes of the 5-8pm window an event must consume before it counts as
+    #: displacing dinner. A short errand does not stop you cooking.
+    dinner_block_minutes: int = 60
+    #: Events whose titles match these are routine and never block dinner,
+    #: however long they run.
+    ignore_event_patterns: list[str] = Field(default_factory=list)
+    #: Flight segments arrive separately; events on a travel calendar closer
+    #: together than this are one trip, so the days between them count as away.
+    trip_merge_gap_days: int = 10
+
     dietary_rules: list[DietaryRule] = Field(default_factory=list)
     store: StoreProfile = Field(default_factory=StoreProfile)
 

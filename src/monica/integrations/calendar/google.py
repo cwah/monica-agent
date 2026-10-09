@@ -142,6 +142,19 @@ class GoogleCalendar:
                 out.append((name, event))
         return out
 
+    @staticmethod
+    def _local_naive(value: dt.datetime) -> dt.datetime:
+        """Wall-clock local time, without a timezone.
+
+        Every rule here is about the clock on the kitchen wall - dinner is 5pm
+        where you are. Google returns timed events with an offset and all-day
+        events without one, and mixing the two is not comparable at all, so
+        both are normalised to local naive.
+        """
+        if value.tzinfo is None:
+            return value
+        return value.astimezone().replace(tzinfo=None)
+
     def events(self, start: dt.date, end: dt.date) -> list[CalendarEvent]:
         """Individual events, tagged with the calendar they came from."""
         parsed: list[CalendarEvent] = []
@@ -168,7 +181,12 @@ class GoogleCalendar:
             except (KeyError, ValueError):
                 continue
             parsed.append(
-                CalendarEvent(start=begin, end=finish, title=title, calendar=name)
+                CalendarEvent(
+                    start=self._local_naive(begin),
+                    end=self._local_naive(finish),
+                    title=title,
+                    calendar=name,
+                )
             )
         return parsed
 

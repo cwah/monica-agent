@@ -61,6 +61,23 @@ store:
   calendars: [Finn, Family Shared Events, Trips]
   trip_calendars: [Trips]
 
+# An event must eat this much of the 5-8pm window before it counts as dinner
+# elsewhere. Daycare pickup is 30 minutes at 5pm every weekday; treating that
+# as "eating out" left two free evenings in an ordinary week.
+dinner_block_minutes: 60
+
+# Routine logistics that never displace dinner, however long they run.
+ignore_event_patterns:
+  - daycare
+  - drop off
+  - pickup
+  - swim lesson
+
+# TripIt syncs flight segments, not trips. Travel-calendar events closer
+# together than this are one trip, so the days between an outbound and a
+# return count as away.
+trip_merge_gap_days: 10
+
 dietary_rules:
   - id: dairy_free
     kind: exclude

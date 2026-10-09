@@ -18,7 +18,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from monica.config import settings  # noqa: E402
-from monica.rules.availability import assess_week  # noqa: E402
+from monica.rules.availability import TRIP_LOOKAROUND_DAYS, assess_week  # noqa: E402
 from monica.seed import loader  # noqa: E402
 
 
@@ -65,8 +65,19 @@ def main() -> int:
     print(f"Reading {', '.join(resolved)}\n")
     print(f"Week of {week:%b %-d %Y}")
 
-    events = calendar.events(week, week + timedelta(days=6))
-    verdict = assess_week(week, events, trip_calendars=set(household.store.trip_calendars))
+    # Wider than the week so a trip's return leg is visible.
+    events = calendar.events(
+        week - timedelta(days=TRIP_LOOKAROUND_DAYS),
+        week + timedelta(days=6 + TRIP_LOOKAROUND_DAYS),
+    )
+    verdict = assess_week(
+        week,
+        events,
+        trip_calendars=set(household.store.trip_calendars),
+        dinner_block_minutes=household.dinner_block_minutes,
+        ignore_patterns=household.ignore_event_patterns,
+        trip_merge_gap_days=household.trip_merge_gap_days,
+    )
 
     print(f"  {verdict.summary()}\n")
     for trip in verdict.trips:
@@ -75,7 +86,11 @@ def main() -> int:
         if day in verdict.travel_days:
             state = "travelling"
         elif day in verdict.blocked_evenings:
-            busy = [e.title for e in events if e.occupies_dinner(day)]
+            busy = [
+                e.title
+                for e in events
+                if e.occupies_dinner(day, min_minutes=household.dinner_block_minutes)
+            ]
             state = "dinner booked: " + ", ".join(busy[:2])
         else:
             state = "free"
