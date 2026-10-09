@@ -39,8 +39,10 @@ def render_grocery(grocery: GroceryList) -> str:
     for order in grocery.orders:
         lines += [
             "",
-            f"*Order {order.index + 1}* - place {order.place_on:%a %b %-d}, "
-            f"covers {order.covers_start:%b %-d}-{order.covers_end:%b %-d}",
+            (
+                f"*Order {order.index + 1}* - place {order.place_on:%a %b %-d}, "
+                f"covers {order.covers_start:%b %-d}-{order.covers_end:%b %-d}"
+            ),
         ]
         for category, items in order.by_category().items():
             ordinary = [i for i in items if not i.specialty]

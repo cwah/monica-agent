@@ -16,13 +16,13 @@ Algorithm:
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from decimal import Decimal
 from datetime import date, timedelta
 from decimal import Decimal
 
+from ...ingredients import infer_proteins, season_friction
+from ...integrations.protocols import LLMPort
 from ...models import (
     CookSession,
-    Cuisine,
     DayLoad,
     HouseholdProfile,
     MealPlan,
@@ -31,10 +31,7 @@ from ...models import (
     Recipe,
     ReheatQuality,
     Season,
-    Vessel,
 )
-from ...ingredients import infer_proteins, season_friction
-from ...integrations.protocols import LLMPort
 from ..state import PlanningState, TraceEvent
 
 
@@ -141,9 +138,10 @@ def _score(
         card.terms["reheats_poorly"] = W_REHEAT_POOR
 
     # Reward the first keeper of the week, not every keeper.
-    if not any(r.reheat_quality.suitable_for_leftovers for r in already_chosen):
-        if recipe.reheat_quality.suitable_for_leftovers:
-            card.terms["weekly_keeper"] = W_WEEKLY_KEEPER
+    if recipe.reheat_quality.suitable_for_leftovers and not any(
+        r.reheat_quality.suitable_for_leftovers for r in already_chosen
+    ):
+        card.terms["weekly_keeper"] = W_WEEKLY_KEEPER
 
     friction, _ = season_friction(recipe, Season.for_month(day.month))
     if friction:

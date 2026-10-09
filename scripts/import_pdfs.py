@@ -20,7 +20,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from monica.config import settings  # noqa: E402
+from monica.config import settings
 
 
 def arg_after(flag: str) -> str | None:

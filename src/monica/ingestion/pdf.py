@@ -59,7 +59,7 @@ LIGATURES = {
 }
 
 #: Browsers print a recipe through a plugin whose URL is not the article.
-_PRINT_URL = re.compile(r"/(wprm_print|print|easyrecipe)", re.I)
+_PRINT_URL = re.compile(r"/(wprm_print|print|easyrecipe)", re.IGNORECASE)
 
 
 def unligature(text: str) -> str:
@@ -123,7 +123,7 @@ _RATING = re.compile(
     # Word boundaries matter: without them "12 from 4 votes" matches as a 2.
     r"\b(?P<stars>\d(?:\.\d{1,2})?)\b\s*(?:out of 5\s*)?from\s*(?P<count>[\d,]+)\s*"
     r"(?:votes?|ratings?|reviews?)",
-    re.I,
+    re.IGNORECASE,
 )
 
 
@@ -162,14 +162,14 @@ def extract_cover_image(path: Path, *, min_bytes: int = 8_000) -> tuple[bytes, s
         for page in reader.pages:
             try:
                 images = list(page.images)
-            except Exception:  # noqa: BLE001 - a single undecodable image is not fatal
+            except Exception:  # noqa: BLE001, S112 - an undecodable image is not fatal
                 continue
             for image in images:
                 if len(image.data) < min_bytes:
                     continue
                 if best is None or len(image.data) > len(best.data):
                     best = image
-    except Exception:  # noqa: BLE001
+    except Exception:
         log.exception("could not read images from %s", path)
         return None
 

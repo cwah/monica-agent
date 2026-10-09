@@ -27,15 +27,15 @@ from ..models import (
     GroceryList,
     HouseholdModification,
     HouseholdProfile,
-    Ingredient,
     InfantProfile,
+    Ingredient,
     MealKind,
     MealPlan,
     OrderWindow,
     PantryItem,
     PantrySnapshot,
-    PlanStatus,
     PlannedMeal,
+    PlanStatus,
     Protein,
     Quantity,
     Recipe,
@@ -52,8 +52,8 @@ from ..models import (
     StoreProfile,
     TripWindow,
     Unit,
-    WeekAvailability,
     Vessel,
+    WeekAvailability,
 )
 from .state import ApprovalDecision, TraceEvent
 

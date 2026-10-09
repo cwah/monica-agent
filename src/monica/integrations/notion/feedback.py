@@ -13,7 +13,7 @@ picked up just by looking at the page.
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from ...models.feedback import Feedback, FeedbackBatch, FeedbackScope
 from . import mappers
@@ -33,7 +33,7 @@ class NotionFeedbackRepository:
     def _whoami(self) -> str:
         try:
             return self._client.users.me().get("id", "")
-        except Exception:  # noqa: BLE001 - only affects attribution
+        except Exception:
             log.exception("could not identify the integration user")
             return ""
 
@@ -41,7 +41,7 @@ class NotionFeedbackRepository:
 
     def collect(self, scopes: list[FeedbackScope] | None = None) -> FeedbackBatch:
         wanted = scopes or [FeedbackScope.RECIPE, FeedbackScope.PLAN]
-        batch = FeedbackBatch(collected_at=datetime.now(timezone.utc))
+        batch = FeedbackBatch(collected_at=datetime.now(UTC))
 
         for scope in wanted:
             source = self._sources.get(scope)
@@ -69,7 +69,7 @@ class NotionFeedbackRepository:
     def _comments_on(self, page: dict, scope: FeedbackScope) -> list[Feedback]:
         try:
             results = self._client.comments.list(block_id=page["id"]).get("results", [])
-        except Exception:  # noqa: BLE001 - one unreadable page must not stop the sweep
+        except Exception:
             log.exception("could not read comments on %s", page.get("id"))
             return []
 
@@ -111,7 +111,7 @@ class NotionFeedbackRepository:
                 rich_text=[{"type": "text", "text": {"content": text[:2000]}}],
             )
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("could not reply to discussion %s", discussion_id)
             return False
 
@@ -127,6 +127,6 @@ def _parse_time(raw: str | None) -> datetime | None:
     if not raw:
         return None
     try:
-        return datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        return datetime.fromisoformat(raw)
     except ValueError:
         return None

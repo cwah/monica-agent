@@ -25,24 +25,23 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import httpx  # noqa: E402
-from notion_client import Client  # noqa: E402
+import httpx
+from notion_client import Client
 
-from monica.config import settings  # noqa: E402
-from monica.ingestion.pdf import extract_source_url  # noqa: E402
-from monica.integrations.notion import mappers  # noqa: E402
-from monica.integrations.notion.repository import NotionRecipeRepository  # noqa: E402
+from monica.config import settings
+from monica.ingestion.pdf import extract_source_url
+from monica.integrations.notion.repository import NotionRecipeRepository
 
 DRY = "--dry-run" in sys.argv
 FORCE = "--force" in sys.argv
 
 OG_IMAGE = re.compile(
     r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)',
-    re.I,
+    re.IGNORECASE,
 )
 OG_IMAGE_REVERSED = re.compile(
     r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)',
-    re.I,
+    re.IGNORECASE,
 )
 
 

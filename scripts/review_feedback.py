@@ -16,11 +16,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from notion_client import Client  # noqa: E402
+from notion_client import Client
 
-from monica.config import settings  # noqa: E402
-from monica.integrations.notion.feedback import NotionFeedbackRepository  # noqa: E402
-from monica.models.feedback import FeedbackScope  # noqa: E402
+from monica.config import settings
+from monica.integrations.notion.feedback import NotionFeedbackRepository
+from monica.models.feedback import FeedbackScope
 
 
 def main() -> int:

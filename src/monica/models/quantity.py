@@ -18,7 +18,7 @@ from decimal import Decimal
 from enum import Enum
 from typing import Self
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, model_validator
 
 
 class Dimension(str, Enum):
@@ -142,14 +142,14 @@ class Quantity(BaseModel):
     # -- construction ----------------------------------------------------
 
     @classmethod
-    def of(cls, amount: float | str | Decimal | None, unit: Unit | str) -> "Quantity":
+    def of(cls, amount: float | str | Decimal | None, unit: Unit | str) -> Quantity:
         return cls(
             amount=None if amount is None else Decimal(str(amount)),
             unit=Unit(unit),
         )
 
     @classmethod
-    def unspecified(cls) -> "Quantity":
+    def unspecified(cls) -> Quantity:
         return cls(amount=None, unit=Unit.TO_TASTE)
 
     # -- properties ------------------------------------------------------
@@ -164,13 +164,13 @@ class Quantity(BaseModel):
 
     # -- arithmetic ------------------------------------------------------
 
-    def scaled(self, factor: Decimal | float) -> "Quantity":
+    def scaled(self, factor: Decimal | float) -> Quantity:
         """Multiply, e.g. for a double batch. Unmeasurable amounts pass through."""
         if self.amount is None:
             return self
         return Quantity(amount=self.amount * Decimal(str(factor)), unit=self.unit)
 
-    def to(self, unit: Unit) -> "Quantity":
+    def to(self, unit: Unit) -> Quantity:
         """Convert within a dimension. Raises across dimensions."""
         if unit is self.unit:
             return self
@@ -185,7 +185,7 @@ class Quantity(BaseModel):
         base = self.amount * _TO_BASE[self.unit]
         return Quantity(amount=base / _TO_BASE[unit], unit=unit)
 
-    def can_add(self, other: "Quantity") -> bool:
+    def can_add(self, other: Quantity) -> bool:
         if not (self.is_measurable and other.is_measurable):
             return False
         if self.dimension is not other.dimension:
@@ -194,7 +194,7 @@ class Quantity(BaseModel):
             return self.unit is other.unit
         return True
 
-    def __add__(self, other: "Quantity") -> "Quantity":
+    def __add__(self, other: Quantity) -> Quantity:
         if not self.can_add(other):
             raise IncompatibleUnits(f"cannot add {self!r} and {other!r}")
         if self.dimension is Dimension.COUNT:
@@ -202,7 +202,7 @@ class Quantity(BaseModel):
         target = self.unit
         return Quantity(amount=(self.amount or 0) + other.to(target).amount, unit=target)
 
-    def __sub__(self, other: "Quantity") -> "Quantity":
+    def __sub__(self, other: Quantity) -> Quantity:
         if not self.can_add(other):
             raise IncompatibleUnits(f"cannot subtract {other!r} from {self!r}")
         converted = other if self.dimension is Dimension.COUNT else other.to(self.unit)

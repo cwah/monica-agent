@@ -63,7 +63,7 @@ class CookSession(BaseModel):
     notes: str = ""
 
     @model_validator(mode="after")
-    def _cook_day_is_covered(self) -> "CookSession":
+    def _cook_day_is_covered(self) -> CookSession:
         if self.day not in self.covers:
             self.covers = [self.day, *self.covers]
         return self

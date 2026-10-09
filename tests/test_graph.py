@@ -5,6 +5,7 @@ from decimal import Decimal
 
 import pytest
 
+from monica.graph.nodes.grocery import PERISHABLE_CATEGORIES
 from monica.graph.orchestrator import Orchestrator
 from monica.graph.state import ApprovalDecision
 from monica.integrations.memory import (
@@ -15,7 +16,6 @@ from monica.integrations.memory import (
     RecordingApprover,
     StaticCalendar,
 )
-from monica.graph.nodes.grocery import PERISHABLE_CATEGORIES
 from monica.models import BusySlot, MealKind, PlanStatus, Severity
 
 WEEK = date(2026, 9, 27)
@@ -202,7 +202,7 @@ def test_shared_produce_is_bought_for_the_earliest_cook_that_needs_it(state):
     plan = state["plan"]
     grocery = state["grocery_list"]
     lookup = {r.id: r.title for r in state["candidate_recipes"]}
-    first_order, second_order = grocery.orders[0], grocery.orders[1]
+    second_order = grocery.orders[1]
 
     early_titles = {
         lookup[s.recipe_id] for s in plan.cook_sessions if s.day < second_order.place_on
@@ -442,7 +442,6 @@ def test_accompaniments_are_bought_unless_never_ordered():
 
 
 def test_specialty_items_are_kept_off_the_supermarket_list():
-    from datetime import timedelta
 
     from monica.graph.nodes.grocery import build_grocery_node
     from monica.graph.state import initial_state
@@ -564,7 +563,8 @@ def test_scoring_prefers_the_published_average_over_personal_stars():
 
     household = loader.load_household()
     day = WEEK
-    base = dict(id="x", title="X", servings=4, total_minutes=25, user_rating=5)
+    base = {"id": "x", "title": "X", "servings": 4, "total_minutes": 25,
+            "user_rating": 5}
 
     popular = Recipe(**base, source_rating=SourceRating(stars=Decimal("4.8"), review_count=900))
     unloved = Recipe(**dict(base, id="y"),

@@ -20,7 +20,6 @@ from .household import DietaryRule, HouseholdProfile, InfantProfile, StoreProfil
 from .pantry import PantryItem, PantrySnapshot, StapleRule
 from .plan import BusySlot, CookSession, DayLoad, MealPlan, PlannedMeal, RuleViolation
 from .quantity import Dimension, IncompatibleUnits, Quantity, Unit, sum_quantities
-from .types import UrlStr
 from .recipe import (
     HouseholdModification,
     Ingredient,
@@ -28,6 +27,7 @@ from .recipe import (
     ResolvedRecipe,
     SourceRating,
 )
+from .types import UrlStr
 
 __all__ = [
     "BusySlot",
@@ -43,8 +43,8 @@ __all__ = [
     "HouseholdModification",
     "HouseholdProfile",
     "IncompatibleUnits",
-    "Ingredient",
     "InfantProfile",
+    "Ingredient",
     "MealKind",
     "MealPlan",
     "OrderWindow",
@@ -67,9 +67,9 @@ __all__ = [
     "StorageLocation",
     "StoreProfile",
     "TripWindow",
-    "WeekAvailability",
     "Unit",
     "UrlStr",
     "Vessel",
+    "WeekAvailability",
     "sum_quantities",
 ]

@@ -2,8 +2,6 @@
 
 from decimal import Decimal
 
-from monica.models import Ingredient, Quantity, Unit
-from monica.models.recipe import HouseholdModification
 from monica.seed import loader
 
 

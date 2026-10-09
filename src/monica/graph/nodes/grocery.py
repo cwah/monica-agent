@@ -17,13 +17,15 @@ order - not Sunday's, where it would sit rotting for four days.
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import date, timedelta
+from itertools import pairwise
 
+from ...ingestion.normalize import categorize
+from ...ingredients import is_specialty
 from ...models import (
     GroceryCategory,
     GroceryLine,
     GroceryList,
-    Ingredient,
     OrderWindow,
     PantrySnapshot,
     Quantity,
@@ -31,8 +33,6 @@ from ...models import (
     ResolvedRecipe,
     sum_quantities,
 )
-from ...ingestion.normalize import categorize
-from ...ingredients import is_specialty
 from ..state import PlanningState, TraceEvent
 
 #: Categories whose contents degrade fast enough that they should ride in the
@@ -53,12 +53,12 @@ PERISHABLE_CATEGORIES = frozenset(
 )
 
 
-def _is_perishable(line: "GroceryLine") -> bool:
+def _is_perishable(line: GroceryLine) -> bool:
     return line.category in PERISHABLE_CATEGORIES
 
 
 def _aggregate(
-    resolved: list[tuple[ResolvedRecipe, "date"]],
+    resolved: list[tuple[ResolvedRecipe, date]],
 ) -> dict[str, dict]:
     """Group ingredient lines by key, retaining every contributing source."""
     groups: dict[str, dict] = {}
@@ -112,7 +112,7 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
         lookup = recipes_by_id or {r.id: r for r in state.get("candidate_recipes", [])}
 
         # 1. resolve -----------------------------------------------------
-        resolved: list[tuple[ResolvedRecipe, "date"]] = []
+        resolved: list[tuple[ResolvedRecipe, date]] = []
         for session in plan.cook_sessions:
             recipe = lookup.get(session.recipe_id)
             if recipe is None:
@@ -250,7 +250,7 @@ def _build_windows(order_dates, plan, household) -> list[OrderWindow]:
         )
 
     # Trim overlap: each window ends where the next begins.
-    for earlier, later in zip(windows, windows[1:]):
+    for earlier, later in pairwise(windows):
         earlier.covers_end = min(earlier.covers_end, later.covers_start - timedelta(days=1))
     return windows
 

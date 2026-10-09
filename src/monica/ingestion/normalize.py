@@ -13,7 +13,7 @@ reminder on the shopping list" rather than a wrong number.
 from __future__ import annotations
 
 import re
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal
 
 from ..models import GroceryCategory, Ingredient, Quantity, Unit
 
@@ -153,7 +153,7 @@ def _clean_name(text: str) -> tuple[str, str | None]:
     if "," in body:
         body, _, rest = body.partition(",")
         preparation = rest.strip() or None
-    body = re.sub(r"^(of|the)\s+", "", body.strip(), flags=re.I)
+    body = re.sub(r"^(of|the)\s+", "", body.strip(), flags=re.IGNORECASE)
     return body.strip(" ,."), preparation
 
 

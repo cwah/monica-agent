@@ -12,12 +12,10 @@ for a human, which may be hours.
 
 from __future__ import annotations
 
-from datetime import date
-
 from langgraph.types import interrupt
 
-from ...models import PlanStatus
 from ...integrations.protocols import ApprovalPort, PlanRepository
+from ...models import PlanStatus
 from ..state import ApprovalDecision, PlanningState, TraceEvent
 
 

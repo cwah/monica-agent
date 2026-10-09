@@ -25,7 +25,6 @@ from datetime import date, timedelta
 
 from ...models import (
     GroceryList,
-    HouseholdProfile,
     MealPlan,
     PantryItem,
     PantrySnapshot,
@@ -105,7 +104,7 @@ class NotionRecipeRepository(_DataSourceBacked):
             for page in response["results"]:
                 try:
                     recipes.append(self._hydrate(page))
-                except Exception:  # noqa: BLE001 - one bad row must not kill the run
+                except Exception:
                     log.exception("skipping unreadable recipe page %s", page.get("id"))
                     skipped.append(page.get("id", "?"))
 
@@ -224,7 +223,7 @@ class NotionRecipeRepository(_DataSourceBacked):
                 cover={"type": "file_upload", "file_upload": {"id": upload["id"]}},
             )
             return True
-        except Exception:  # noqa: BLE001 - a missing picture must not fail an import
+        except Exception:
             log.exception("could not set cover on %s", page_id)
             return False
 
@@ -235,7 +234,7 @@ class NotionRecipeRepository(_DataSourceBacked):
                 page_id=page_id, cover={"type": "external", "external": {"url": url}}
             )
             return True
-        except Exception:  # noqa: BLE001
+        except Exception:
             log.exception("could not set external cover on %s", page_id)
             return False
 
@@ -345,7 +344,7 @@ class NotionPlanRepository:
         self._plans = _DataSourceBacked(client, plans_db)
         self._grocery = _DataSourceBacked(client, grocery_db)
 
-    def _rows_for_week(self, source: "_DataSourceBacked", week_start: date) -> list[dict]:
+    def _rows_for_week(self, source: _DataSourceBacked, week_start: date) -> list[dict]:
         """Every row tagged with this week. Pages through; there can be many."""
         rows: list[dict] = []
         cursor = None
@@ -367,7 +366,7 @@ class NotionPlanRepository:
         for page in pages:
             try:
                 self._client.pages.update(page_id=page["id"], archived=True)
-            except Exception:  # noqa: BLE001 - a stuck row must not block the write
+            except Exception:
                 log.exception("could not archive %s", page.get("id"))
         return len(pages)
 
@@ -414,7 +413,7 @@ class NotionPlanRepository:
             if block.get("type") == "bulleted_list_item":
                 try:
                     self._client.blocks.delete(block_id=block["id"])
-                except Exception:  # noqa: BLE001
+                except Exception:
                     log.exception("could not delete block %s", block.get("id"))
         self._client.blocks.children.append(block_id=page_id, children=self._plan_blocks(plan))
 

@@ -118,7 +118,7 @@ _PROTEIN_FALSE_FRIENDS = (
 _STOCK = re.compile(
     r"\b(?:chicken|beef|turkey|pork|fish|vegetable)\b"
     r"(?:\s+or\s+\w+)?\s+(?:stock|broth|bouillon|base|concentrate)",
-    re.I,
+    re.IGNORECASE,
 )
 
 #: Usually along for the ride when a real meat is present.

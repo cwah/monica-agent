@@ -15,16 +15,16 @@ from collections import defaultdict
 from datetime import timedelta
 
 from ...ingredients import season_friction
-from ...rules.availability import TRIP_LOOKAROUND_DAYS, assess_week
-from ...models import DayLoad, Recipe, Season
 from ...integrations.protocols import (
     CalendarPort,
     PantryRepository,
     PlanRepository,
     RecipeRepository,
 )
-from .planner import has_protein
+from ...models import DayLoad, Recipe, Season
+from ...rules.availability import TRIP_LOOKAROUND_DAYS, assess_week
 from ..state import PlanningState, TraceEvent
+from .planner import has_protein
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ def build_context_node(
                     week_start - timedelta(days=TRIP_LOOKAROUND_DAYS),
                     week_end + timedelta(days=TRIP_LOOKAROUND_DAYS),
                 )
-            except Exception:  # noqa: BLE001 - a calendar outage must not block planning
+            except Exception:
                 log.exception("could not read calendar events; planning without them")
         availability = assess_week(
             week_start,
@@ -133,7 +133,7 @@ def build_context_node(
         if plans is not None:
             try:
                 history = plans.recent_cooks(week_start, HISTORY_DAYS)
-            except Exception:  # noqa: BLE001 - history is an optimisation, not a gate
+            except Exception:
                 log.exception("could not read cook history; planning without it")
         loads = _day_loads(state, slots)
 

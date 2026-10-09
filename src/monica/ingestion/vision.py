@@ -13,8 +13,8 @@ from __future__ import annotations
 import base64
 import json
 
-from ..models import Cuisine, Recipe, ReheatQuality, SourceType, Vessel
 from ..integrations.protocols import LLMPort
+from ..models import Cuisine, Recipe, ReheatQuality, SourceType
 from .normalize import parse_ingredient_line
 from .web import EXTRACTION_SCHEMA, IngestionResult, _guess_vessel, _slug
 

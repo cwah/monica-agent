@@ -26,10 +26,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from notion_client import Client  # noqa: E402
+from notion_client import Client
 
-from monica.config import settings  # noqa: E402
-from monica.integrations.notion.repository import (  # noqa: E402
+from monica.config import settings
+from monica.integrations.notion.repository import (
     NotionPlanRepository,
     NotionRecipeRepository,
 )
@@ -116,7 +116,7 @@ def main() -> int:
             parent={"page_id": recipe.notion_page_id},
             rich_text=[{"type": "text", "text": {"content": note}}],
         )
-        print(f"  note left as a comment - it will show up in review_feedback.py")
+        print("  note left as a comment - it will show up in review_feedback.py")
     return 0
 
 

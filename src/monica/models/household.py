@@ -14,7 +14,6 @@ from pydantic import BaseModel, Field
 
 from .enums import Cuisine, Protein, RuleKind, Severity
 
-
 #: Saturday and Sunday. date.weekday() is Mon=0 .. Sun=6.
 WEEKEND_WEEKDAYS = frozenset({5, 6})
 
