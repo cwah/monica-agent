@@ -20,21 +20,53 @@ from ..models.calendar import CalendarEvent, TripWindow, WeekAvailability
 #: Away this many days in the week and there is not enough left to cook for.
 TRAVEL_DAYS_THAT_WRITE_OFF_A_WEEK = 3
 
+#: How far either side of the week to read events when looking for trips.
+#: A trip that starts on Thursday and returns the following Sunday is invisible
+#: if you only fetch the planning week - you see the outbound flight, call it a
+#: one-day trip, and plan meals for the days in between when nobody is home.
+TRIP_LOOKAROUND_DAYS = 21
 
-def trips_from_events(events: list[CalendarEvent], trip_calendars: set[str]) -> list[TripWindow]:
-    """Everything on a travel calendar is a trip.
 
-    TripIt has no usable API, so trips reach us as ordinary all-day events on a
-    synced calendar. Which calendar an event came from is the only reliable
-    signal that it means "away" - the titles are free text.
+def trips_from_events(
+    events: list[CalendarEvent],
+    trip_calendars: set[str],
+    *,
+    merge_gap_days: int = 10,
+) -> list[TripWindow]:
+    """Group travel-calendar events into the trips they describe.
+
+    TripIt syncs *flight segments*, not trips: an outbound on the 15th and a
+    return on the 18th, with nothing in between. Taken literally that is two
+    one-day trips and the household is home on the 16th and 17th - which is
+    exactly backwards, and the days in the middle are the ones that matter.
+
+    So events on a travel calendar that sit closer together than the merge gap
+    are treated as one trip spanning the whole period. Two genuinely separate
+    trips within the gap would merge, which errs toward not planning food for
+    a week nobody is home.
     """
-    trips: list[TripWindow] = []
+    segments: list[tuple[date, date, str]] = []
     for event in events:
         if event.calendar not in trip_calendars:
             continue
         days = event.days
         if days:
-            trips.append(TripWindow(start=days[0], end=days[-1], title=event.title))
+            segments.append((days[0], days[-1], event.title))
+    if not segments:
+        return []
+
+    segments.sort()
+    trips: list[TripWindow] = []
+    start, end, title = segments[0]
+    for next_start, next_end, next_title in segments[1:]:
+        if (next_start - end).days <= merge_gap_days:
+            end = max(end, next_end)
+            if next_title and next_title != title:
+                title = f"{title} / {next_title}"
+        else:
+            trips.append(TripWindow(start=start, end=end, title=title))
+            start, end, title = next_start, next_end, next_title
+    trips.append(TripWindow(start=start, end=end, title=title))
     return trips
 
 
@@ -48,16 +80,28 @@ def shopping_weekend(week_start: date) -> list[date]:
     return [week_start - timedelta(days=1), week_start]
 
 
+def is_routine(title: str, patterns: list[str]) -> bool:
+    """Recurring logistics that never displace dinner."""
+    lowered = (title or "").lower()
+    return any(pattern.lower() in lowered for pattern in patterns)
+
+
 def assess_week(
     week_start: date,
     events: list[CalendarEvent],
     *,
     trip_calendars: set[str] | None = None,
+    dinner_block_minutes: int = 60,
+    ignore_patterns: list[str] | None = None,
+    trip_merge_gap_days: int = 10,
 ) -> WeekAvailability:
     week_days = [week_start + timedelta(days=i) for i in range(7)]
     last_day = week_days[-1]
+    ignore_patterns = ignore_patterns or []
 
-    trips = trips_from_events(events, trip_calendars or set())
+    trips = trips_from_events(
+        events, trip_calendars or set(), merge_gap_days=trip_merge_gap_days
+    )
     travel_days = sorted({
         day for trip in trips for day in trip.days_within(week_start, last_day)
     })
@@ -66,7 +110,9 @@ def assess_week(
         day
         for day in week_days
         for event in events
-        if event.calendar not in (trip_calendars or set()) and event.occupies_dinner(day)
+        if event.calendar not in (trip_calendars or set())
+        and not is_routine(event.title, ignore_patterns)
+        and event.occupies_dinner(day, min_minutes=dinner_block_minutes)
     })
 
     availability = WeekAvailability(

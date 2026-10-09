@@ -15,7 +15,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 from ...ingredients import season_friction
-from ...rules.availability import assess_week
+from ...rules.availability import TRIP_LOOKAROUND_DAYS, assess_week
 from ...models import DayLoad, Recipe, Season
 from ...integrations.protocols import (
     CalendarPort,
@@ -111,11 +111,21 @@ def build_context_node(
         events = []
         if hasattr(calendar, "events"):
             try:
-                events = calendar.events(week_start, week_end)
+                # Deliberately wider than the week: a trip's return leg can
+                # fall outside it, and without the return there is no trip.
+                events = calendar.events(
+                    week_start - timedelta(days=TRIP_LOOKAROUND_DAYS),
+                    week_end + timedelta(days=TRIP_LOOKAROUND_DAYS),
+                )
             except Exception:  # noqa: BLE001 - a calendar outage must not block planning
                 log.exception("could not read calendar events; planning without them")
         availability = assess_week(
-            week_start, events, trip_calendars=set(household.store.trip_calendars)
+            week_start,
+            events,
+            trip_calendars=set(household.store.trip_calendars),
+            dinner_block_minutes=household.dinner_block_minutes,
+            ignore_patterns=household.ignore_event_patterns,
+            trip_merge_gap_days=household.trip_merge_gap_days,
         )
 
         history: list = []
