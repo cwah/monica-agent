@@ -81,7 +81,12 @@ def main() -> int:
     )
 
     print(f"  {verdict.summary()}\n")
+    # Events are read three weeks either side to catch trip spans; only show
+    # the trips that actually touch this week.
+    week_end = week + timedelta(days=6)
     for trip in verdict.trips:
+        if trip.end < week or trip.start > week_end:
+            continue
         print(f"  away   {trip.start:%a %b %-d} - {trip.end:%a %b %-d}  {trip.title}")
     for day in verdict.week_days:
         if day in verdict.travel_days:

@@ -59,9 +59,10 @@ def trips_from_events(
     trips within the gap would merge, which errs toward not planning food for
     a week nobody is home.
     """
-    # An all-day travel event already states its span - "Camping, Fri to Sun"
-    # needs no inference. Only timed segments need joining, because a flight
-    # says nothing about when you come back.
+    # TripIt publishes a trip-level all-day event alongside the bookings:
+    # "Camping in Bodega Bay, CA" spanning Oct 11-13. That is authoritative and
+    # needs no inference. The individual bookings - flights, check-ins, rental
+    # cars - are only used to reconstruct a trip the summary did not cover.
     whole_trips: list[TripWindow] = []
     segments: list[tuple[date, date, str]] = []
 
@@ -78,8 +79,15 @@ def trips_from_events(
         else:
             segments.append((days[0], days[-1], event.title))
 
+    # Bookings inside a trip the summary already describes add nothing, and
+    # clustering them across two nearby trips would wrongly join them.
+    segments = [
+        seg for seg in segments
+        if not any(trip.covers(seg[0]) or trip.covers(seg[1]) for trip in whole_trips)
+    ]
+
     if not segments:
-        return whole_trips
+        return sorted(whole_trips, key=lambda t: t.start)
 
     # Cluster the timed segments: an outbound and its return are one trip.
     # Clustering only within this group keeps a camping weekend from being
@@ -147,6 +155,8 @@ def assess_week(
         if event.calendar not in (trip_calendars or set())
         and not looks_like_travel(event, trip_patterns or [])
         and not is_routine(event.title, ignore_patterns)
+        # A pencilled-in evening is not a commitment.
+        and not event.shows_as_free
         and event.occupies_dinner(day, min_minutes=dinner_block_minutes)
     })
 

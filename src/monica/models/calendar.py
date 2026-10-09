@@ -32,6 +32,10 @@ class CalendarEvent(BaseModel):
     title: str = ""
     calendar: str = ""
     all_day: bool = False
+    #: Google's "show as free". A pencilled-in evening is not a commitment, so
+    #: it does not displace dinner - but TripIt marks *everything* it syncs as
+    #: free, so this must never be used to decide whether travel is real.
+    shows_as_free: bool = False
 
     @property
     def days(self) -> list[date]:
