@@ -15,9 +15,14 @@ r"""The execution graph.
  grocery_calculator
            |
            v
+     quality_check  (what should the human look at?)
+           |
+           v
      approval_gate  (interrupt - human decides on Telegram)
        /        \
  approved      rejected -> prepare_revision -> meal_planner
+       |
+ pantry_updater  (staples bought, stock drawn down)
        |
       END
 
@@ -52,7 +57,9 @@ from .nodes.approval import build_approval_node, route_after_approval
 from .nodes.context import build_context_node
 from .nodes.grocery import build_grocery_node
 from .nodes.guardrail import guardrail, prepare_revision, route_after_guardrail
+from .nodes.pantry import build_pantry_node
 from .nodes.planner import build_planner_node
+from .nodes.quality import quality_check
 from .serde import build_memory_checkpointer
 from .state import PlanningState, initial_state
 
@@ -80,7 +87,9 @@ def build_graph(
     graph.add_node("guardrail", guardrail)
     graph.add_node("prepare_revision", prepare_revision)
     graph.add_node("grocery_calculator", build_grocery_node())
+    graph.add_node("quality_check", quality_check)
     graph.add_node("approval_gate", build_approval_node(approver, plans))
+    graph.add_node("pantry_updater", build_pantry_node(pantry, approver))
 
     graph.add_edge(START, "context_retriever")
     graph.add_edge("context_retriever", "meal_planner")
@@ -97,13 +106,19 @@ def build_graph(
         },
     )
     graph.add_edge("prepare_revision", "meal_planner")
-    graph.add_edge("grocery_calculator", "approval_gate")
+    graph.add_edge("grocery_calculator", "quality_check")
+    graph.add_edge("quality_check", "approval_gate")
 
     graph.add_conditional_edges(
         "approval_gate",
         route_after_approval,
-        {"__end__": END, "prepare_revision": "prepare_revision"},
+        {
+            "__end__": END,
+            "pantry_updater": "pantry_updater",
+            "prepare_revision": "prepare_revision",
+        },
     )
+    graph.add_edge("pantry_updater", END)
 
     return graph.compile(checkpointer=checkpointer or build_memory_checkpointer())
 
@@ -128,6 +143,8 @@ class Orchestrator:
         checkpointer=None,
     ) -> None:
         self.households = households
+        #: The bot's recipe ingestion writes here too.
+        self.recipes = recipes
         self.graph = build_graph(
             recipes=recipes,
             pantry=pantry,

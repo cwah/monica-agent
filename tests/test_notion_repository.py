@@ -39,6 +39,8 @@ class FakeNotion:
         self.store: dict[str, dict] = {}
         self.blocks_by_page: dict[str, list[dict]] = {}
         self.counter = 0
+        #: Set to force paging, so readers that stop at one page are caught.
+        self.page_size_cap: int | None = None
         self.databases = _Databases()
         self.data_sources = _DataSources(self)
         self.pages = _Pages(self)
@@ -62,13 +64,27 @@ class _DataSources:
 
     def query(self, data_source_id, filter=None, page_size=100, start_cursor=None):
         rows = self._p.live(data_source_id)
-        if filter:
+        if filter and "date" in filter:
             prop, want = filter["property"], filter["date"]["equals"]
             rows = [
                 r for r in rows
                 if ((r["properties"].get(prop) or {}).get("date") or {}).get("start") == want
             ]
-        return {"results": rows, "has_more": False, "next_cursor": None}
+        elif filter and "title" in filter:
+            prop, want = filter["property"], filter["title"]["equals"]
+            rows = [
+                r for r in rows
+                if "".join(t["plain_text"] for t in r["properties"].get(prop, {}).get("title", []))
+                == want
+            ]
+        size = min(page_size, self._p.page_size_cap or page_size)
+        start = int(start_cursor or 0)
+        more = start + size < len(rows)
+        return {
+            "results": rows[start : start + size],
+            "has_more": more,
+            "next_cursor": str(start + size) if more else None,
+        }
 
 
 def _echo_plain_text(properties: dict) -> dict:
@@ -79,12 +95,13 @@ def _echo_plain_text(properties: dict) -> dict:
     """
     out = {}
     for key, value in properties.items():
-        if isinstance(value, dict) and "rich_text" in value:
+        kind = next((k for k in ("rich_text", "title") if isinstance(value, dict) and k in value), None)
+        if kind:
             items = [
                 {**item, "plain_text": item.get("plain_text", item.get("text", {}).get("content", ""))}
-                for item in value["rich_text"]
+                for item in value[kind]
             ]
-            out[key] = {"rich_text": items}
+            out[key] = {kind: items}
         else:
             out[key] = value
     return out

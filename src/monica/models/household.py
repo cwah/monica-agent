@@ -129,6 +129,11 @@ class HouseholdProfile(BaseModel):
     #: restricted to all-day events, so "book campsite" at 2pm is not a trip.
     trip_event_patterns: list[str] = Field(default_factory=list)
 
+    #: Pantry stock not confirmed by a human for longer than this is still
+    #: subtracted from the list, but flagged: buying something twice is cheap,
+    #: discovering the freezer is empty at 6pm is not.
+    pantry_verify_days: int = 14
+
     dietary_rules: list[DietaryRule] = Field(default_factory=list)
     store: StoreProfile = Field(default_factory=StoreProfile)
 

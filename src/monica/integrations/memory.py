@@ -16,6 +16,7 @@ from ..models import (
     HouseholdProfile,
     MealPlan,
     PantrySnapshot,
+    Quantity,
     Recipe,
 )
 from ..seed import loader
@@ -62,9 +63,21 @@ class InMemoryPantryRepository:
     def mark_purchased(self, staple_name: str, on: date) -> None:
         snap = self.snapshot(on)
         for staple in snap.staples:
-            if staple.name == staple_name:
+            if staple.name == staple_name and (
+                staple.last_purchased is None or staple.last_purchased < on
+            ):
                 staple.last_purchased = on
         self._snapshot = snap
+
+    def record_use(self, item_name: str, amount: Quantity, *, week_start: date) -> bool:
+        snap = self.snapshot(week_start)
+        self._snapshot = snap
+        item = snap.item(item_name)
+        if item is None or item.used_for_week == week_start or not item.quantity.can_add(amount):
+            return False
+        item.quantity = item.quantity - amount
+        item.used_for_week = week_start
+        return True
 
 
 class InMemoryHouseholdRepository:

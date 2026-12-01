@@ -25,6 +25,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from monica.graph.orchestrator import Orchestrator
+from monica.graph.state import ApprovalDecision
 from monica.integrations.memory import (
     InMemoryHouseholdRepository,
     InMemoryPantryRepository,
@@ -41,6 +42,16 @@ USE_NOTION = "--notion" in sys.argv
 
 def next_sunday(d: date) -> date:
     return d + timedelta(days=(6 - d.weekday()) % 7 or 7)
+
+
+def _review_reason(note: str) -> str:
+    if "units could not be merged" in note:
+        return "unit conflict the system refused to guess"
+    if "counting on" in note:
+        return "relies on pantry stock nobody has checked"
+    if "still wanted" in note:
+        return "staple with no recent purchase on record"
+    return "other"
 
 
 def bar(n: int, total: int, width: int = 24) -> str:
@@ -69,6 +80,10 @@ def main() -> int:
     # cooked. Fresh repositories per week would hide the recency penalty
     # entirely - which is how the "same three recipes forever" bug survived.
     plan_store = InMemoryPlanRepository()
+    # The same goes for the pantry, and each week is approved: staple cadences
+    # and stock only advance on approval, so evaluating unapproved weeks over a
+    # fresh pantry measures the seed's purchase dates rather than the system.
+    pantry = InMemoryPantryRepository()
 
     chosen = Counter()
     proteins = Counter()
@@ -79,6 +94,8 @@ def main() -> int:
     grocery_lines = review_lines = staple_lines = specialty_lines = 0
     keeper_weeks = 0
     exclusion_reasons = Counter()
+    review_reasons = Counter()
+    concern_codes = Counter()
 
     print(f"Evaluating {WEEKS} weeks from {start:%b %-d %Y}  (source: {source})")
     print("=" * 74)
@@ -88,13 +105,14 @@ def main() -> int:
         orch = Orchestrator(
             households=InMemoryHouseholdRepository(),
             recipes=recipes,
-            pantry=InMemoryPantryRepository(),
+            pantry=pantry,
             calendar=StaticCalendar(),
             approver=RecordingApprover(),
             plans=plan_store,
         )
         state = orch.plan_week(week)
         plan, grocery = state["plan"], state["grocery_list"]
+        orch.resume(week, ApprovalDecision(approved=True, decided_at=week))
 
         pool_sizes.append(len(state["candidate_recipes"]))
         ids = plan.recipe_ids
@@ -111,6 +129,9 @@ def main() -> int:
             advisories[v.rule_id] += 1
         grocery_lines += len(grocery.all_lines)
         review_lines += len(grocery.review_needed)
+        concern_codes.update(c.code for c in state.get("concerns", []))
+        for line in grocery.review_needed:
+            review_reasons[_review_reason(line.note)] += 1
         staple_lines += sum(1 for line in grocery.all_lines if line.from_staple_rule)
         specialty_lines += len(grocery.specialty)
         if any(library[r].reheat_quality.suitable_for_leftovers for r in ids if r in library):
@@ -161,11 +182,17 @@ def main() -> int:
     print(f"  from staples       {staple_lines/WEEKS:.1f} per week")
     print(f"  specialty          {specialty_lines/WEEKS:.1f} per week (stock-up, not Whole Foods)")
     print(f"  needs review       {review_lines} total ({review_lines/max(1,grocery_lines):.0%} of lines)")
-    if review_lines:
-        print("     -> unit conflicts the system refused to guess; check these on the list")
+    for reason, n in review_reasons.most_common():
+        print(f"     {n:>3}  {reason}")
 
     # -- guardrail -------------------------------------------------------
     print(f"\n  weeks with a dish that keeps   {keeper_weeks}/{WEEKS}")
+
+    print("\nCONCERNS RAISED BEFORE APPROVAL  (quality_check; aim for rare)")
+    if not concern_codes:
+        print("  none")
+    for code, n in concern_codes.most_common():
+        print(f"  {n:>3}x {code}  ({n}/{WEEKS} weeks)")
 
     print("\nGUARDRAIL ADVISORIES")
     for rule, n in advisories.most_common():
