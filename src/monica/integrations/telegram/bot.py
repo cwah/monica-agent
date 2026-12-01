@@ -267,6 +267,10 @@ class MonicaBot:
 
     # -- outbound --------------------------------------------------------
 
+    async def send_approval(self, chat_id: int, ctx, state, week: date) -> None:
+        """For the scheduled weekly job, which is outside any chat's update."""
+        await self._send_approval(chat_id, ctx, state, week)
+
     async def _send_approval(self, chat_id: int, ctx, state, week: date) -> None:
         plan = state.get("plan")
         grocery = state.get("grocery_list")
@@ -275,6 +279,9 @@ class MonicaBot:
         lookup = {r.id: r for r in state.get("candidate_recipes", [])}
 
         text = render.render_plan(plan, lookup)
+        attention = render.render_attention(state.get("concerns", []), grocery)
+        if attention:
+            text = attention + "\n\n" + text
         if grocery:
             text += f"\n\n_{len(grocery.all_lines)} items across {len(grocery.orders)} orders._"
 
@@ -299,8 +306,9 @@ class TelegramApprover:
     interrupts. Actual delivery happens on the bot's event loop.
     """
 
-    def __init__(self, bot: MonicaBot) -> None:
+    def __init__(self, bot: MonicaBot | None = None, notifier=None) -> None:
         self._bot = bot
+        self._notifier = notifier
         self.pending: list[tuple[MealPlan, GroceryList]] = []
 
     def request_approval(self, plan: MealPlan, grocery: GroceryList) -> str:
@@ -309,3 +317,5 @@ class TelegramApprover:
 
     def notify(self, text: str) -> None:
         log.info("notify: %s", text)
+        if self._notifier is not None:
+            self._notifier.send(text)

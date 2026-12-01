@@ -20,6 +20,56 @@ log = logging.getLogger(__name__)
 SCOPES = ["https://www.googleapis.com/auth/calendar.readonly"]
 
 
+class CalendarAuthError(RuntimeError):
+    """The saved Google token is missing or no longer accepted."""
+
+
+#: What to tell a human when the token is dead. An OAuth app left in Testing
+#: mode issues refresh tokens that expire after 7 days, which is the usual cause.
+REAUTH_FIX = (
+    "sign in again: delete token.json and run scripts/check_calendar.py --list "
+    "on a machine with a browser, then copy token.json to wherever Monica runs. "
+    "If this recurs weekly, publish the OAuth app (Cloud console -> OAuth consent "
+    "screen) - Testing-mode tokens expire after 7 days."
+)
+
+
+def _save_token(token_path: Path, creds) -> None:
+    """Owner-only: the token reads the whole calendar until revoked."""
+    token_path.write_text(creds.to_json())
+    token_path.chmod(0o600)
+
+
+def load_credentials(credentials_path: Path, token_path: Path, *, interactive: bool = True):
+    from google.auth.exceptions import RefreshError
+    from google.auth.transport.requests import Request
+    from google.oauth2.credentials import Credentials
+    from google_auth_oauthlib.flow import InstalledAppFlow
+
+    creds = None
+    if token_path.exists():
+        creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
+    if creds and creds.valid:
+        return creds
+
+    if creds and creds.expired and creds.refresh_token:
+        try:
+            creds.refresh(Request())
+            _save_token(token_path, creds)
+            return creds
+        except RefreshError as exc:
+            if not interactive:
+                raise CalendarAuthError(f"Google rejected the saved token ({exc})") from exc
+            log.warning("saved Google token rejected; signing in again")
+    elif not interactive:
+        raise CalendarAuthError(f"no usable Google token at {token_path}")
+
+    flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
+    creds = flow.run_local_server(port=0)
+    _save_token(token_path, creds)
+    return creds
+
+
 class GoogleCalendar:
     """Reads a named set of calendars.
 
@@ -90,23 +140,17 @@ class GoogleCalendar:
         calendar_ids: list[str] | None = None,
         *,
         calendar_names: list[str] | None = None,
+        interactive: bool = True,
     ) -> GoogleCalendar:
-        from google.auth.transport.requests import Request
-        from google.oauth2.credentials import Credentials
-        from google_auth_oauthlib.flow import InstalledAppFlow
+        """Authorise from `token_path`, signing in through a browser if needed.
+
+        With `interactive=False` a missing or dead token raises instead. The
+        browser flow waits for a sign-in that, on an unattended machine, never
+        comes - a background run would hang rather than fail.
+        """
         from googleapiclient.discovery import build
 
-        creds = None
-        if token_path.exists():
-            creds = Credentials.from_authorized_user_file(str(token_path), SCOPES)
-        if not creds or not creds.valid:
-            if creds and creds.expired and creds.refresh_token:
-                creds.refresh(Request())
-            else:
-                flow = InstalledAppFlow.from_client_secrets_file(str(credentials_path), SCOPES)
-                creds = flow.run_local_server(port=0)
-            token_path.write_text(creds.to_json())
-
+        creds = load_credentials(credentials_path, token_path, interactive=interactive)
         return cls(
             build("calendar", "v3", credentials=creds),
             calendar_ids,

@@ -22,6 +22,8 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `import_pdfs.py` | a folder of PDFs | new Recipes rows + covers | Anthropic key + Notion |
 | `backfill_covers.py` | source pages | page covers, Source URL | Notion (NYT cookie helps) |
 | `check_calendar.py` | Google Calendar | nothing | `credentials.json` |
+| `check_health.py` | every service, one round trip each | nothing (`--notify`: one Telegram message) | whatever is configured |
+| `run_monica.py` | everything | plans, grocery rows, pantry, Telegram | **all of it** - refuses to start on stand-ins |
 
 `.env` keys:
 
@@ -32,6 +34,11 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `MONICA_ANTHROPIC_API_KEY` | parsing recipes from PDFs and URLs |
 | `MONICA_NYT_COOKIE` | syncing your NYT Cooking notes |
 | `MONICA_CHECKPOINT_DB` | optional; defaults to `checkpoints.sqlite` |
+| `MONICA_TELEGRAM_BOT_TOKEN` | approvals and alerts - from @BotFather |
+| `MONICA_TELEGRAM_ALLOWED_CHAT_IDS` | a JSON list, `[123456789]`; a bare number is refused |
+| `MONICA_PLAN_DAY` / `_PLAN_TIME` | weekly plan; default `friday` / `09:00`. A day **name** - see below |
+| `MONICA_CHECK_TIME` | daily health check and approval reminder; default `08:00` |
+| `MONICA_TIMEZONE` | default `America/Los_Angeles`; set it, servers are often UTC |
 
 Put secrets in without them passing through a shell argument, where they land in
 history and transcripts:
@@ -301,12 +308,117 @@ should not anchor two nights of dinner.
 
 ---
 
+## Running unattended
+
+`run_monica.py` is one long-running process for an always-on machine: the
+Telegram bot, a weekly job that plans next week and sends it for approval, and
+a daily job that checks every credential and reminds you about an unapproved
+plan. You should hear from it only when there is something to approve or
+something to fix.
+
+| When | What you get |
+|---|---|
+| Start | "Monica is running", and the week's status. Inside the planning window (plan day through Saturday) with no plan yet, it plans at once - a reboot does not cost a week |
+| Plan day | The plan, led by *Before you approve* (anything Monica is unsure of) and *Check on the list* (flagged lines, each with its reason), then Approve / Reject |
+| Daily | Nothing, unless something broke - then one message naming the fix, and one more when it recovers. Not a message every morning |
+| Saturday | One reminder if next week is still unapproved; the first order is Sunday |
+| Approval | The pantry is updated. If a write fails you are told which, so you can fix it by hand |
+
+It never plans over a week that is already waiting or approved, so restarts
+and a manual `/plan` cannot produce competing plans.
+
+**1. Make the bot.** In Telegram, message **@BotFather**, send `/newbot`, and
+follow the prompts; it replies with a token. Then send your new bot any
+message, and find your chat id:
+
+```bash
+read -s -p "bot token: " T && curl -s "https://api.telegram.org/bot$T/getUpdates" | python3 -m json.tool | grep -A2 '"chat"'; unset T
+```
+
+Put both in `.env` without them passing through a shell argument:
+
+```bash
+read -s -p "bot token: " V && echo "MONICA_TELEGRAM_BOT_TOKEN=$V" >> .env && unset V
+echo 'MONICA_TELEGRAM_ALLOWED_CHAT_IDS=[123456789]' >> .env     # your id, in brackets
+```
+
+The allowlist is the only thing between a stranger and a bot that writes to
+your Notion, so it refuses everyone when empty.
+
+**2. Stop the Google token expiring.** An OAuth app in *Testing* mode issues
+refresh tokens that die after 7 days - fine by hand, fatal unattended. In the
+Cloud console: **APIs & Services -> OAuth consent screen -> Publish app**. A
+personal app with the read-only calendar scope needs no Google review; you will
+see an "unverified app" warning once when signing in (Advanced -> Go to ...).
+Publishing does not extend a token issued while the app was in Testing, so sign
+in once more afterwards: delete `token.json` and run `check_calendar.py --list`.
+
+**3. Copy Monica to the machine.** Clone the repo, create the venv, and copy
+across `.env`, `credentials.json` and `token.json`. Sign in to Google on a
+machine with a browser (`check_calendar.py --list`) and copy the resulting
+`token.json`: the runner never opens a browser, because on a server nobody is
+there to use it.
+
+**4. Check everything from the machine itself.**
+
+```bash
+.venv/bin/python scripts/check_health.py
+```
+
+Every line must read `ok` (a `WARN` for NYT is fine - it only affects the notes
+sync). A `FAIL` names its fix. A Notion schema behind the code shows as missing
+properties: run `bootstrap_notion.py <parent page id>`, which only adds.
+
+**5. Run it under systemd.** Edit the user and paths in
+`deploy/monica.service`, then:
+
+```bash
+sudo cp deploy/monica.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now monica
+journalctl -u monica -f
+```
+
+It restarts after a crash, but not after exit status 2, which means "a human
+must fix configuration" - restarting would only repeat the alert.
+
+> **Day names, not numbers.** `household.yaml` numbers weekdays from Monday
+> (`order_weekdays: [6, 2]` is Sunday and Wednesday); the scheduler numbers them
+> from Sunday. `MONICA_PLAN_DAY` takes a name so the two can never be confused.
+
+---
+
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 64 tests, ~3s, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 224 tests, ~8s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
+PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
+.venv/bin/ruff check src tests scripts                                # lint; keep it clean
 ```
+
+`PYTHONPATH=src` is needed because `pyproject.toml` sets it for pytest's own
+runner but not for `python -m`. If an import fails or pytest warns about an
+unknown option, a dev dependency is missing from the venv: re-run
+`.venv/bin/pip install -e ".[dev]"`.
+
+| File | Covers |
+|---|---|
+| `test_graph.py` | The whole graph end to end, including the revision and rejection loops |
+| `test_availability.py` | Calendar rules: travel detection, evening commitments, TripIt "free" events |
+| `test_quantity.py` | Unit arithmetic; count and mass never interconverted |
+| `test_recipe_modifications.py` | Household tweaks over base recipes, merged on re-ingest |
+| `test_pdf_ingestion.py` | Recipe import from printed PDFs |
+| `test_nyt_sync.py` | NYT ratings and private-notes sync |
+| `test_notion_repository.py` | Notion mapping and idempotent per-week writes |
+| `test_feedback.py` | Reading cook feedback back from Notion |
+| `test_pantry.py` | Approval updating the pantry: staple cadences, draw-down once per week, unverified stock surfaced |
+| `test_quality.py` | Concerns raised before approval; an ordinary seed week raises none |
+| `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
+| `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
+| `test_wire.py` | Building the live orchestrator, with stubs for anything unconfigured |
+
+The suite checks behaviour, not live credentials. To check those, run
+`check_calendar.py` (Google) and `sync_nyt.py` (NYT cookie).
 
 Nothing in the suite touches Notion or the Anthropic API. Any new test calling
 `monica.wire.build()` inherits your real `.env` unless it opts out — see the
@@ -325,9 +437,14 @@ Nothing in the suite touches Notion or the Anthropic API. Any new test calling
 | `HTTP 403` fetching a recipe URL | Cloudflare or an AI opt-out. Print to PDF instead. |
 | `MONICA_ANTHROPIC_API_KEY is not set` | Needed to structure extracted recipe text. |
 | `NYT rejected the cookie (401)` | The NYT-S cookie expired. Copy a fresh one. |
+| "Monica did not start: would run with stand-ins for ..." | Something is unconfigured, and the runner will not plan from seed data in the background. `check_health.py` names it. |
+| `CalendarAuthError` / "no usable Google token" | The runner never opens a browser. Sign in where there is one (`check_calendar.py --list`) and copy `token.json` over. |
+| `RefreshError: invalid_grant` from Google | The saved token is dead. An OAuth app left in *Testing* mode issues refresh tokens that expire after 7 days. Delete `token.json` and run `check_calendar.py --list` to sign in again; publishing the app in the Cloud console stops the expiry. |
 | `no calendar named [...]` | A name in `store.calendars` does not match Google. Run `check_calendar.py --list`. |
 | A week plans nothing | A trip covers the shopping weekend, or 3+ days that week are travel. `check_calendar.py` shows which. |
 | A long recipe never gets scheduled | Over `weeknight_effort_limit` it only fits a weekend, and there is one weekend cook day a week. Record a real hands-on time if the elapsed figure overstates the work. |
 | A recipe shows `active` of 5 minutes | Recipe sites publish prep time, not hands-on time. Monica leaves `active_minutes` empty and schedules on elapsed time; set it by hand only where you know the real figure. |
 | Planner picks the same recipes every week | The eligible pool is too small. Run `evaluate.py` and read the exclusion reasons — usually seasonality or reheat quality. |
+| `Used For Week is not a property that exists` (or `Verified On`, `Note`) | The schema predates pantry tracking. Re-run `bootstrap_notion.py`; it adds missing properties and leaves data alone. |
+| Every staple flagged "still wanted?" | No purchase recorded for two cycles - expected the first week after pantry tracking was added, since `Last Purchased` dates are from the seed. Approving a week records them. |
 | Duplicate rows in Notion after replanning | Should not happen; writes are idempotent per week. If it does, `Week Start` is probably missing from the Grocery List schema — re-run `bootstrap_notion.py`. |

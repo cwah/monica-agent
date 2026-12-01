@@ -35,11 +35,15 @@ kitchen should be organized.
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python demo.py                            # full planning run, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 64 tests, ~3s
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 224 tests, ~8s, no network
+.venv/bin/ruff check src tests scripts              # lint
 ```
 
 `demo.py` prints the trace from every node, the plan, the guardrail findings and
 the grocery list. It is the fastest way to see what the system does and why.
+
+To run it unattended - weekly plan, daily health check, approval over
+Telegram - see *Running unattended* in the runbook.
 
 **[scripts/README.md](scripts/README.md) is the runbook** — every script, what it
 reads and writes, what it needs in `.env`, and what to do when something breaks.
@@ -54,7 +58,9 @@ reads and writes, what it needs in `.env`, and what to do when something breaks.
 | `meal_planner` | `graph/nodes/planner.py` | Picks cook days from calendar load, then greedily assigns recipes by a weighted score. |
 | `guardrail` | `graph/nodes/guardrail.py` | Runs the rule engine. Hard violations force a replan; soft ones become advisories. |
 | `grocery_calculator` | `graph/nodes/grocery.py` | Resolves → aggregates → subtracts pantry → splits into order windows. |
+| `quality_check` | `graph/nodes/quality.py` | Raises *concerns*: not rule violations, but what the plan rests on that is shaky - a recipe pool too thin to choose from, a cook whose recipe is missing, an import that lost its ingredients, a rerun of last week. They lead the approval message. |
 | `approval_gate` | `graph/nodes/approval.py` | Persists the draft, pushes it to Telegram, then **interrupts**. |
+| `pantry_updater` | `graph/nodes/pantry.py` | On approval only: records the list's staples as bought on their order date, and draws down the stock the list relied on. Idempotent per week; a failed write is reported to the human, never raised. |
 
 Two bounded loops: the guardrail can send a plan back to the planner
 (`MAX_REVISIONS = 3`, then it escalates to the human rather than spinning), and a
@@ -225,7 +231,15 @@ process restarts, an in-memory checkpointer loses the run. Use
   subscriber content; without one the scraper sees a teaser and the LLM fallback
   returns a partial recipe flagged `needs_review`.
 - **Ordering is not implemented.** The graph ends at an approved plan and list.
-  Placing the Whole Foods order is the next piece.
+  Placing the Whole Foods order is the next piece. Until then approval is taken
+  as the order being placed: if a staple is left out of the real order it comes
+  back a cycle late, and stock drawn for a cook that never happened is bought
+  again. Ingredients bought for a recipe are not added to the pantry, so a
+  pack's leftover half is invisible.
+- **The pantry is a belief, and says so.** Stock a human has not confirmed in
+  `pantry_verify_days` (14) is still subtracted, but its grocery line stays on
+  the list flagged for review instead of vanishing. Set **Verified On** in the
+  Pantry database when you check something; Monica's own draw-downs never do.
 - **Infant feeding is per-recipe only.** `Recipe.baby_notes` says what the infant
   can eat from each dinner and when to pull their portion, but nothing plans a
   *batch of purees* for the week or adds their ingredients to the list. The
