@@ -48,6 +48,17 @@ class GroceryLine(BaseModel):
         return base
 
 
+class PantryDraw(BaseModel):
+    """Stock the list relies on being in the house - and will use up.
+
+    Recorded so that approving the plan can draw the pantry down. Without it the
+    same 2 lb of chicken in the freezer covers every week forever.
+    """
+
+    name: str
+    quantity: Quantity
+
+
 class OrderWindow(BaseModel):
     """One shop, covering a contiguous run of days."""
 
@@ -74,6 +85,7 @@ class GroceryList(BaseModel):
     excluded: list[str] = Field(
         default_factory=list, description="Deliberately omitted, with reason"
     )
+    pantry_draws: list[PantryDraw] = Field(default_factory=list)
 
     @property
     def all_lines(self) -> list[GroceryLine]:

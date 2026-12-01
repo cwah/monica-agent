@@ -76,6 +76,8 @@ def pantry_rows(client: Client, db: str, snapshot) -> int:
         if item.quantity.amount is not None:
             props["Quantity"] = {"number": float(item.quantity.amount)}
             props["Unit"] = {"select": {"name": item.quantity.unit.value}}
+        if item.verified_on:
+            props["Verified On"] = {"date": {"start": item.verified_on.isoformat()}}
         if not DRY:
             client.pages.create(parent=parent, properties=props)
         print(f"  + {item.name}" + ("  (assumed on hand)" if item.is_staple else ""))

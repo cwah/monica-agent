@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ...models import GroceryList, MealPlan, Recipe
+from ...models import Concern, GroceryList, MealPlan, Recipe
 
 
 def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
@@ -34,6 +34,31 @@ def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
     return "\n".join(lines)
 
 
+def render_attention(concerns: list[Concern], grocery: GroceryList | None) -> str:
+    """What to look at before approving - first in the message, or nothing.
+
+    Approving should be one tap when nothing is in doubt, and when something
+    is, it should not take opening the full list to find out what.
+    """
+    lines: list[str] = []
+    if concerns:
+        lines.append("*Before you approve*")
+        for c in concerns:
+            lines.append(f"\N{WARNING SIGN} {c.message}")
+            if c.ask:
+                lines.append(f"    _{c.ask}_")
+    review = grocery.review_needed if grocery else []
+    if review:
+        if lines:
+            lines.append("")
+        lines.append(f"*Check on the list* ({len(review)})")
+        lines += [
+            f"  \N{BULLET} {line.name}" + (f" - {line.note}" if line.note else "")
+            for line in review
+        ]
+    return "\n".join(lines)
+
+
 def render_grocery(grocery: GroceryList) -> str:
     lines = [f"*Shopping - week of {grocery.week_start:%b %-d}*"]
     for order in grocery.orders:
@@ -56,8 +81,11 @@ def render_grocery(grocery: GroceryList) -> str:
         lines += [f"  \N{BULLET} {line.render()}" for line in grocery.specialty]
 
     if grocery.review_needed:
-        lines += ["", "*Check these* (units could not be merged)"]
-        lines += [f"  \N{WARNING SIGN} {line.name}" for line in grocery.review_needed]
+        lines += ["", "*Check these*"]
+        lines += [
+            f"  \N{WARNING SIGN} {line.name}" + (f" - {line.note}" if line.note else "")
+            for line in grocery.review_needed
+        ]
 
     if grocery.excluded:
         lines += ["", f"_Omitted: {len(grocery.excluded)} items (pantry stock, staples, never-order)_"]

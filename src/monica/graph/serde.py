@@ -17,6 +17,7 @@ from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from ..models import (
     BusySlot,
     CalendarEvent,
+    Concern,
     CookSession,
     Cuisine,
     DayLoad,
@@ -32,6 +33,7 @@ from ..models import (
     MealKind,
     MealPlan,
     OrderWindow,
+    PantryDraw,
     PantryItem,
     PantrySnapshot,
     PlannedMeal,
@@ -69,8 +71,8 @@ CHECKPOINT_TYPES: tuple[type, ...] = (
     Recipe, ResolvedRecipe, PantryItem, StapleRule, PantrySnapshot,
     DietaryRule, InfantProfile, StoreProfile, HouseholdProfile,
     BusySlot, DayLoad, CookSession, PlannedMeal, RuleViolation, MealPlan,
-    CalendarEvent, TripWindow, WeekAvailability,
-    GroceryLine, OrderWindow, GroceryList,
+    CalendarEvent, TripWindow, WeekAvailability, Concern,
+    GroceryLine, OrderWindow, GroceryList, PantryDraw,
     # graph-local
     ApprovalDecision, TraceEvent,
 )

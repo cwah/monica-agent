@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from ..models import (
     BusySlot,
+    Concern,
     DayLoad,
     GroceryList,
     HouseholdProfile,
@@ -82,6 +83,10 @@ class PlanningState(TypedDict, total=False):
 
     # -- grocery ---------------------------------------------------------
     grocery_list: GroceryList
+    # -- quality check ---------------------------------------------------
+    #: What the human should look at before approving. Not violations: the
+    #: plan may be right, but it rests on something shaky.
+    concerns: list[Concern]
 
     # -- approval --------------------------------------------------------
     approval: ApprovalDecision

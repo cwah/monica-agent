@@ -275,22 +275,37 @@ class NotionRecipeRepository(_DataSourceBacked):
 
 
 class NotionPantryRepository(_DataSourceBacked):
+    def _rows(self, name: str | None = None) -> list[dict]:
+        """Every row, or every row with this name. Pages through.
+
+        A pantry past 100 rows read as its first 100, and the missing stock
+        showed up only as things bought that were already in the house.
+        """
+        rows: list[dict] = []
+        cursor = None
+        while True:
+            payload = {"data_source_id": self._ds, "page_size": 100}
+            if name is not None:
+                payload["filter"] = {"property": "Name", "title": {"equals": name}}
+            if cursor:
+                payload["start_cursor"] = cursor
+            response = self._client.data_sources.query(**payload)
+            rows.extend(response.get("results", []))
+            if not response.get("has_more"):
+                return rows
+            cursor = response.get("next_cursor")
+
     def snapshot(self, on: date) -> PantrySnapshot:
-        response = self._client.data_sources.query(data_source_id=self._ds, page_size=100)
         items: list[PantryItem] = []
         staples: list[StapleRule] = []
 
-        for page in response.get("results", []):
+        for page in self._rows():
             props = page.get("properties", {})
             name = mappers.read_rich_text(props.get("Name"))
             if not name:
                 continue
 
-            amount = mappers.read_number(props.get("Quantity"))
-            unit = mappers.read_select(props.get("Unit")) or "count"
-            quantity = (
-                Quantity.of(amount, Unit(unit)) if amount is not None else Quantity.unspecified()
-            )
+            quantity = _read_quantity(props)
             category = mappers.read_select(props.get("Category")) or "pantry"
 
             if mappers.read_checkbox(props.get("Recurring")):
@@ -311,6 +326,8 @@ class NotionPantryRepository(_DataSourceBacked):
                         quantity=quantity,
                         category=category,
                         is_staple=mappers.read_checkbox(props.get("Assumed On Hand")),
+                        verified_on=_read_date(props.get("Verified On")),
+                        used_for_week=_read_date(props.get("Used For Week")),
                         notion_page_id=page["id"],
                     )
                 )
@@ -318,16 +335,41 @@ class NotionPantryRepository(_DataSourceBacked):
         return PantrySnapshot(captured_at=on, items=items, staples=staples)
 
     def mark_purchased(self, staple_name: str, on: date) -> None:
-        response = self._client.data_sources.query(
-            data_source_id=self._ds,
-            filter={"property": "Name", "title": {"equals": staple_name}},
-            page_size=1,
-        )
-        for page in response.get("results", []):
+        for page in self._rows(staple_name):
+            props = page.get("properties", {})
+            if not mappers.read_checkbox(props.get("Recurring")):
+                continue
+            last = _read_date(props.get("Last Purchased"))
+            if last is not None and last >= on:
+                continue
             self._client.pages.update(
                 page_id=page["id"],
                 properties={"Last Purchased": {"date": {"start": on.isoformat()}}},
             )
+
+    def record_use(self, item_name: str, amount: Quantity, *, week_start: date) -> bool:
+        changed = False
+        for page in self._rows(item_name):
+            props = page.get("properties", {})
+            if mappers.read_checkbox(props.get("Recurring")):
+                continue
+            if _read_date(props.get("Used For Week")) == week_start:
+                continue
+            on_hand = _read_quantity(props)
+            if not on_hand.can_add(amount):
+                log.warning("cannot draw %r from %r of %s", amount, on_hand, item_name)
+                continue
+            left = on_hand - amount
+            # "Verified On" is deliberately untouched: arithmetic is not a check.
+            self._client.pages.update(
+                page_id=page["id"],
+                properties={
+                    "Quantity": {"number": float(left.amount)},
+                    "Used For Week": {"date": {"start": week_start.isoformat()}},
+                },
+            )
+            changed = True
+        return changed
 
 
 class NotionPlanRepository:
@@ -508,6 +550,9 @@ class NotionPlanRepository:
                             "rich_text": mappers.rich_text(", ".join(line.needed_for))
                         },
                         "Needs Review": {"checkbox": line.needs_review},
+                        # Why it needs review. A checkbox alone says "look at
+                        # this" without saying what to look for.
+                        "Note": {"rich_text": mappers.rich_text(line.note)},
                     },
                 )
         return grocery
@@ -566,6 +611,12 @@ def _merge_modifications(existing, incoming):
             continue
         merged.append(mod)
     return merged
+
+
+def _read_quantity(props: dict) -> Quantity:
+    amount = mappers.read_number(props.get("Quantity"))
+    unit = mappers.read_select(props.get("Unit")) or "count"
+    return Quantity.of(amount, Unit(unit)) if amount is not None else Quantity.unspecified()
 
 
 def _read_date(prop: dict | None) -> date | None:

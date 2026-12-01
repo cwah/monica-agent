@@ -22,6 +22,7 @@ from ..models import (
     HouseholdProfile,
     MealPlan,
     PantrySnapshot,
+    Quantity,
     Recipe,
 )
 
@@ -53,7 +54,18 @@ class PantryRepository(Protocol):
     def snapshot(self, on: date) -> PantrySnapshot: ...
 
     def mark_purchased(self, staple_name: str, on: date) -> None:
-        """Advance a staple's cadence clock after an order is placed."""
+        """Advance a staple's cadence clock after an order is placed.
+
+        Never moves it backwards: replanning an old week must not make a staple
+        look overdue.
+        """
+        ...
+
+    def record_use(self, item_name: str, amount: Quantity, *, week_start: date) -> bool:
+        """Subtract stock a plan will use. Returns whether anything changed.
+
+        Idempotent per week - approving the same week twice draws once.
+        """
         ...
 
 

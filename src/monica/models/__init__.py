@@ -15,10 +15,11 @@ from .enums import (
     StorageLocation,
     Vessel,
 )
-from .grocery import GroceryLine, GroceryList, OrderWindow
+from .grocery import GroceryLine, GroceryList, OrderWindow, PantryDraw
 from .household import DietaryRule, HouseholdProfile, InfantProfile, StoreProfile
 from .pantry import PantryItem, PantrySnapshot, StapleRule
 from .plan import BusySlot, CookSession, DayLoad, MealPlan, PlannedMeal, RuleViolation
+from .quality import Concern
 from .quantity import Dimension, IncompatibleUnits, Quantity, Unit, sum_quantities
 from .recipe import (
     HouseholdModification,
@@ -32,6 +33,7 @@ from .types import UrlStr
 __all__ = [
     "BusySlot",
     "CalendarEvent",
+    "Concern",
     "CookSession",
     "Cuisine",
     "DayLoad",
@@ -48,6 +50,7 @@ __all__ = [
     "MealKind",
     "MealPlan",
     "OrderWindow",
+    "PantryDraw",
     "PantryItem",
     "PantrySnapshot",
     "PlanStatus",

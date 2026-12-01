@@ -50,6 +50,7 @@ def build_approval_node(approver: ApprovalPort, plans: PlanRepository | None = N
                 "advisories": [v.message for v in plan.violations],
                 "grocery_line_count": len(grocery.all_lines),
                 "needs_review": [line.name for line in grocery.review_needed],
+                "concerns": [c.message for c in state.get("concerns", [])],
             }
         )
 
@@ -86,10 +87,12 @@ def build_approval_node(approver: ApprovalPort, plans: PlanRepository | None = N
 
 
 def route_after_approval(state: PlanningState) -> str:
-    """Approved plans end the run; rejections go back to the planner once more."""
+    """Approved plans update the pantry; rejections go back to the planner once more."""
     decision = state.get("approval")
-    if decision is None or decision.approved:
+    if decision is None:
         return "__end__"
+    if decision.approved:
+        return "pantry_updater"
     if state.get("revision", 0) >= 3:
         return "__end__"
     return "prepare_revision"

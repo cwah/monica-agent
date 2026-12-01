@@ -27,6 +27,8 @@ from ...models import (
     GroceryLine,
     GroceryList,
     OrderWindow,
+    PantryDraw,
+    PantryItem,
     PantrySnapshot,
     Quantity,
     Recipe,
@@ -84,24 +86,34 @@ def _aggregate(
 
 
 def _subtract_pantry(
-    key: str, combined: list[Quantity], pantry: PantrySnapshot
+    key: str, combined: list[Quantity], pantry: PantrySnapshot, on: date
 ) -> tuple[list[Quantity], Quantity | None]:
-    """Remove what is already in the house. Returns (still_needed, covered)."""
-    on_hand = pantry.available(key)
+    """Remove what is already in the house. Returns (still_needed, drawn).
+
+    `drawn` is what this week will use up - the lesser of the need and the
+    stock - not everything on hand: needing 1 lb of a 10 lb stock leaves 9.
+    Stock that expires before the cook is not counted at all.
+    """
+    on_hand = pantry.available(key, on)
     if on_hand is None or not on_hand.is_measurable:
         return combined, None
 
     remaining: list[Quantity] = []
-    covered: Quantity | None = None
+    drawn: Quantity | None = None
     for quantity in combined:
-        if quantity.can_add(on_hand):
+        if drawn is None and quantity.can_add(on_hand):
             short = quantity - on_hand
-            covered = on_hand
+            drawn = quantity - short
             if short.amount and short.amount > 0:
                 remaining.append(short)
         else:
             remaining.append(quantity)
-    return remaining, covered
+    return remaining, drawn
+
+
+def _unverified_note(item: PantryItem, drawn: Quantity) -> str:
+    checked = f"last checked {item.verified_on:%b %-d}" if item.verified_on else "never checked"
+    return f"counting on {drawn.humanized()} in the {item.location.value}, {checked}"
 
 
 def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
@@ -142,6 +154,7 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
         never = {n.lower() for n in household.never_order}
         lines: list[GroceryLine] = []
         excluded: list[str] = []
+        draws: list[PantryDraw] = []
 
         for key, entry in groups.items():
             if any(term in key for term in never):
@@ -151,14 +164,35 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                 excluded.append(f"{entry['name']} - assumed pantry staple")
                 continue
 
-            combined, unmergeable = sum_quantities(entry["quantities"])
-            combined, covered = _subtract_pantry(key, combined, pantry)
+            needed, unmergeable = sum_quantities(entry["quantities"])
+            combined, drawn = _subtract_pantry(key, needed, pantry, entry["earliest_cook"])
 
-            if not combined and not unmergeable:
+            # Stock nobody has looked at lately is a belief, not a fact. It is
+            # still counted - the draw is recorded either way - but the line
+            # stays on the list for a human to strike, rather than vanishing.
+            item = pantry.item(key)
+            doubtful = bool(
+                drawn
+                and item
+                and item.is_unverified(plan.week_start, household.pantry_verify_days)
+            )
+            if drawn:
+                draws.append(PantryDraw(name=item.name if item else entry["name"], quantity=drawn))
+
+            if not combined and not unmergeable and not doubtful:
                 excluded.append(f"{entry['name']} - fully covered by pantry stock")
                 continue
 
-            quantities = combined or [Quantity.unspecified()]
+            notes = []
+            if len(combined) > 1:
+                notes.append("units could not be merged")
+            if doubtful:
+                notes.append(_unverified_note(item, drawn))
+                if not combined:
+                    notes.append("buy only if it is not there")
+            # A fully covered but doubtful line shows the whole need, so that
+            # "it is not there" leaves the human with the right amount to buy.
+            quantities = combined or ([drawn] if doubtful else []) or [Quantity.unspecified()]
             for quantity in quantities:
                 lines.append(
                     GroceryLine(
@@ -167,10 +201,10 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                         category=entry["category"],
                         needed_for=sorted(set(entry["recipes"])),
                         source_lines=entry["raw"],
-                        pantry_covered=covered,
-                        needs_review=len(combined) > 1,
+                        pantry_covered=drawn,
+                        needs_review=len(combined) > 1 or doubtful,
                         specialty=is_specialty(entry["name"]),
-                        note="units could not be merged" if len(combined) > 1 else "",
+                        note="; ".join(notes),
                     )
                 )
 
@@ -194,6 +228,15 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
 
         # staple cadence lines
         for staple in pantry.due_staples(plan.week_start):
+            stale = staple.is_stale(plan.week_start)
+            note = f"recurring, about every {staple.cadence_days} days"
+            if stale:
+                last = (
+                    f"last recorded {staple.last_purchased:%b %-d}"
+                    if staple.last_purchased
+                    else "no purchase on record"
+                )
+                note += f"; {last} - still wanted?"
             lines.append(
                 GroceryLine(
                     name=staple.name,
@@ -201,7 +244,8 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                     category=staple.category,
                     from_staple_rule=True,
                     product_hint=staple.product,
-                    note=f"recurring, about every {staple.cadence_days} days",
+                    needs_review=stale,
+                    note=note,
                 )
             )
 
@@ -213,7 +257,10 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
         _assign_lines(lines, windows, groups)
 
         grocery = GroceryList(
-            week_start=plan.week_start, orders=windows, excluded=sorted(excluded)
+            week_start=plan.week_start,
+            orders=windows,
+            excluded=sorted(excluded),
+            pantry_draws=draws,
         )
 
         return {
@@ -224,9 +271,13 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                     summary=(
                         f"{len(grocery.all_lines)} lines across {len(windows)} orders; "
                         f"{len(excluded)} excluded; {len(grocery.review_needed)} need review; "
-                        f"{len(grocery.specialty)} specialty"
+                        f"{len(grocery.specialty)} specialty; "
+                        f"{len(draws)} drawn from pantry"
                     ),
-                    detail={"excluded": excluded},
+                    detail={
+                        "excluded": excluded,
+                        "pantry_draws": [f"{d.quantity.humanized()} {d.name}" for d in draws],
+                    },
                 )
             ],
         }
