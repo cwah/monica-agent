@@ -12,10 +12,12 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 160 tests, ~5s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 224 tests, ~8s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
+.venv/bin/python scripts/check_health.py            # every live service, one round trip each
+.venv/bin/python scripts/run_monica.py              # the unattended runner (bot + schedule)
 ```
 
 `PYTHONPATH=src` is needed because `pyproject.toml` sets it for pytest but not
@@ -33,13 +35,18 @@ way to see whether a scoring change helped.
 
 ## Architecture
 
-**The graph** (`graph/orchestrator.py`) is six LangGraph nodes:
+**The graph** (`graph/orchestrator.py`) is eight LangGraph nodes:
 
 ```
-context_retriever -> meal_planner -> guardrail -> grocery_calculator -> approval_gate
-                          ^              |                                   |
-                          +-- prepare_revision <--+                          v
-                          +--------------------------- rejected ------------ END
+context_retriever -> meal_planner -> guardrail -> grocery_calculator -> quality_check
+                          ^              |                                    |
+                          +-- prepare_revision <--+                           v
+                          |                                             approval_gate
+                          |                                               |       |
+                          +---------------------------------------- rejected   approved
+                                                                                  |
+                                                                                  v
+                                                                   pantry_updater -> END
 ```
 
 Two bounded loops: the guardrail can send a plan back (`MAX_REVISIONS = 3`, then
@@ -53,6 +60,15 @@ parsing and vision — jobs where a wrong answer is cosmetic or reviewable. Ties
 are broken by a total order (`_rank`), because score alone is not one and
 identical data was producing different weeks depending on repository iteration
 order.
+
+**Unattended runs** (`runner.py`, `scripts/run_monica.py`) start with
+`health.py`: a real round trip to every service, each failure carrying its fix.
+`wire.build(require_live=True, interactive=False)` refuses stand-ins and never
+opens a browser - a stub would plan a plausible week from the seed, and a
+sign-in prompt would wait forever. Doubt reaches the human two ways: per line
+(`GroceryLine.needs_review` with the reason in `note`) and per plan
+(`quality_check` concerns), both at the top of the approval message. Every
+failure path ends in a Telegram message; none may end only in a log.
 
 **Adapters are Protocols** (`integrations/protocols.py`). The graph never
 imports `notion_client` or `googleapiclient`. `integrations/memory.py` holds
@@ -92,6 +108,15 @@ advisories carried to the human.
   half-hour dish. `active_minutes` is left empty on import and only set by a
   human; elapsed time is the fallback. Ceilings are per-day
   (`weeknight_effort_limit` 45, `weekend_effort_limit` 120).
+- **The pantry only moves on approval, and doubt stays visible.**
+  `pantry_updater` records staples as bought on their order date (never moving
+  a date backwards) and draws down the stock the list relied on, once per week
+  via `used_for_week`. Stock not confirmed by a human within
+  `pantry_verify_days` is still subtracted but its line stays on the list
+  flagged, rather than silently vanishing; `verified_on` is only ever set by a
+  human. When unsure, err toward buying - an extra item is cheap, a missing one
+  is no dinner. Any check that runs over several weeks must approve each one
+  over a shared pantry, or it measures the seed's purchase dates.
 - **Writes are idempotent per week.** `save_plan` finds the week's page and
   updates it; grocery rows carry a `Week Start` tag and are archived and
   rewritten. Replanning used to leave a second copy of everything behind.

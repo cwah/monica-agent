@@ -97,3 +97,20 @@ def test_cadence_rule_can_fire_across_weeks():
     assert [v for v in with_history if v.rule_id == "coconut_fat_cadence"], (
         "two coconut cooks inside 14 days should trip the cadence rule"
     )
+
+
+def test_an_unattended_build_refuses_stand_ins():
+    """A stub plans a plausible week from the seed; in the background nobody notices."""
+    from monica.wire import NotLive
+
+    with pytest.raises(NotLive, match="notion") as raised:
+        build(durable=False, require_live=True)
+    assert "calendar" in str(raised.value) and "approval" in str(raised.value)
+
+
+def test_a_supplied_approver_counts_as_live():
+    from monica.integrations.memory import RecordingApprover
+
+    _, report = build(durable=False, approver=RecordingApprover())
+    assert report.parts["approval"] == "live"
+    assert "approval" not in report.stubbed

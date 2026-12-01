@@ -1,0 +1,28 @@
+# systemd unit for the unattended runner.
+#
+#   sudo cp deploy/monica.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now monica
+#   journalctl -u monica -f
+#
+# Edit User and the two paths for your machine. See "Running unattended" in
+# scripts/README.md.
+
+[Unit]
+Description=Monica meal planner (Telegram bot + weekly plan)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=monica
+WorkingDirectory=/home/monica/home
+ExecStart=/home/monica/home/.venv/bin/python scripts/run_monica.py
+Environment=PYTHONUNBUFFERED=1
+# Crashes and network blips restart; exit 2 means a human must fix
+# configuration, and restarting would only repeat the alert.
+Restart=on-failure
+RestartSec=60
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target

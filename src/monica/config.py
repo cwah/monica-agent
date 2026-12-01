@@ -45,6 +45,18 @@ class Settings(BaseSettings):
     #: Vision and bulk parsing run on the cheaper model.
     parsing_model: str = "claude-haiku-4-5-20251001"
 
+    # -- Schedule (scripts/run_monica.py) ---------------------------------
+    #: The weekly plan goes out on this day, early enough to approve before the
+    #: first order (Sunday). A day name, because the scheduler numbers weekdays
+    #: from Sunday and household.yaml numbers them from Monday.
+    plan_day: str = "friday"
+    plan_time: str = "09:00"
+    #: The daily health check and approval reminder.
+    check_time: str = "08:00"
+    #: Every rule is about the clock on the wall at home, and an always-on
+    #: machine is often set to UTC.
+    timezone: str = "America/Los_Angeles"
+
     # -- Persistence -----------------------------------------------------
     #: The approval interrupt can last hours, so the checkpointer must outlive
     #: the process. SQLite is the smallest thing that satisfies that.
