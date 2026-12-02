@@ -52,6 +52,9 @@ def main() -> int:
     logging.basicConfig(
         level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
     )
+    # httpx logs every request URL at INFO, and Telegram's URLs contain the bot
+    # token - which would put it in the journal every few seconds.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     if not settings.has_telegram:
         print(
             "Telegram is not configured, so approvals and alerts would go nowhere.\n"
