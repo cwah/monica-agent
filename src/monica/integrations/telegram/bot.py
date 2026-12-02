@@ -14,6 +14,7 @@ the bot exists.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import date, timedelta
 from typing import Any
@@ -54,12 +55,16 @@ class MonicaBot:
         orchestrator,
         recipes,
         llm=None,
+        nyt_cookie: str | None = None,
     ) -> None:
         self._token = token
         self._allowed = set(allowed_chat_ids)
         self._orchestrator = orchestrator
         self._recipes = recipes
         self._llm = llm
+        self._nyt_cookie = nyt_cookie
+        #: One NYT sync at a time; a second tap while one runs would race it.
+        self._nyt_running = False
         #: Recipes parsed but not yet confirmed, keyed by a short token.
         self._staging: dict[str, Any] = {}
         #: Chat to notify when the graph reaches the approval node.
@@ -72,6 +77,7 @@ class MonicaBot:
         app.add_handler(CommandHandler("start", self.cmd_start))
         app.add_handler(CommandHandler("plan", self.cmd_plan))
         app.add_handler(CommandHandler("status", self.cmd_status))
+        app.add_handler(CommandHandler("nyt", self.cmd_nyt))
         app.add_handler(MessageHandler(filters.Regex(URL_PATTERN), self.on_url))
         app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
         app.add_handler(CallbackQueryHandler(self.on_callback))
@@ -96,7 +102,8 @@ class MonicaBot:
             return
         self._approval_chat = update.effective_chat.id
         await update.message.reply_text(
-            "Send a recipe link or a photo to add it. /plan builds next week."
+            "Send a recipe link or a photo to add it. /plan builds next week. "
+            "/nyt pulls your NYT Cooking notes into the library."
         )
 
     async def cmd_plan(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -124,6 +131,41 @@ class MonicaBot:
         await update.message.reply_text(
             f"Next node: {pending or 'idle'}" if pending else "No run in progress."
         )
+
+    async def cmd_nyt(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        if not self._nyt_cookie:
+            await update.message.reply_text(
+                "NYT Cooking is not set up: MONICA_NYT_COOKIE is empty on the server."
+            )
+            return
+        if self._nyt_running:
+            await update.message.reply_text("An NYT sync is already running.")
+            return
+
+        from ...ingestion.nyt import NotAuthenticated, NytCookingClient
+        from ...ingestion.nyt_sync import summarise, sync_notes
+
+        def run():
+            with NytCookingClient(self._nyt_cookie) as nyt:
+                return sync_notes(self._recipes, nyt)
+
+        self._nyt_running = True
+        await update.message.reply_text("Checking NYT Cooking for new notes...")
+        try:
+            # Reading the library from Notion takes a while; keep the bot responsive.
+            report = await asyncio.to_thread(run)
+        except NotAuthenticated as exc:
+            await update.message.reply_text(f"NYT sync did not run: {exc}")
+            return
+        except Exception as exc:  # report, never crash the bot
+            log.exception("nyt sync failed")
+            await update.message.reply_text(f"NYT sync failed: {exc}")
+            return
+        finally:
+            self._nyt_running = False
+        await update.message.reply_text(summarise(report))
 
     # -- ingestion -------------------------------------------------------
 

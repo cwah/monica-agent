@@ -28,15 +28,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from notion_client import Client
 
 from monica.config import settings
-from monica.ingestion.nyt import (
-    NotAuthenticated,
-    NytCookingClient,
-    recipe_id_from_url,
-)
-from monica.integrations.notion.repository import (
-    NotionRecipeRepository,
-    _merge_modifications,
-)
+from monica.ingestion.nyt import NytCookingClient
+from monica.ingestion.nyt_sync import sync_notes
+from monica.integrations.notion.repository import NotionRecipeRepository
 
 DRY = "--dry-run" in sys.argv
 
@@ -56,40 +50,24 @@ def main() -> int:
 
     notion = Client(auth=settings.notion_token)
     recipes = NotionRecipeRepository(notion, settings.notion_recipes_db)
-    library = recipes.list_recipes()
+    with NytCookingClient(settings.nyt_cookie) as nyt:
+        report = sync_notes(recipes, nyt, dry_run=DRY)
 
-    targets = [(r, recipe_id_from_url(r.source_url)) for r in library]
-    targets = [(r, rid) for r, rid in targets if rid]
-    print(f"{len(targets)} of {len(library)} recipes have an NYT source URL\n")
-
-    added = unchanged = failed = 0
-    try:
-        with NytCookingClient(settings.nyt_cookie) as nyt:
-            for recipe, nyt_id in targets:
-                result = nyt.private_notes(nyt_id)
-
-                if not result.fetched:
-                    failed += 1
-                    print(f"  ! {recipe.title[:46]:<48} {result.error} (left untouched)")
-                    continue
-
-                merged = _merge_modifications(recipe.modifications, result.notes)
-                new = len(merged) - len(recipe.modifications)
-                if new == 0:
-                    unchanged += 1
-                    print(f"  = {recipe.title[:46]:<48} {len(result.notes)} note(s), nothing new")
-                    continue
-
-                added += new
-                print(f"  + {recipe.title[:46]:<48} {new} new note(s)")
-                for mod in merged[len(recipe.modifications):]:
-                    print(f"      {mod.note[:88]}")
-                if not DRY:
-                    recipes.upsert_recipe(recipe.model_copy(update={"modifications": merged}))
-    except NotAuthenticated as exc:
-        print(f"\n{exc}", file=sys.stderr)
+    print(f"{len(report.outcomes)} of {report.library_size} recipes have an NYT source URL\n")
+    for o in report.outcomes:
+        if o.status == "failed":
+            print(f"  ! {o.title[:46]:<48} {o.error} (left untouched)")
+        elif o.status == "unchanged":
+            print(f"  = {o.title[:46]:<48} {o.total_notes} note(s), nothing new")
+        else:
+            print(f"  + {o.title[:46]:<48} {len(o.new_notes)} new note(s)")
+            for mod in o.new_notes:
+                print(f"      {mod.note[:88]}")
+    if report.auth_error:
+        print(f"\n{report.auth_error}", file=sys.stderr)
         return 1
 
+    added, unchanged, failed = report.notes_added, report.count("unchanged"), report.count("failed")
     print(f"\n{added} notes added, {unchanged} recipes unchanged, {failed} failed")
     if failed:
         print("Failed recipes keep whatever they already had - nothing was removed.")

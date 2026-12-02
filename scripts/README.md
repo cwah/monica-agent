@@ -192,6 +192,10 @@ recipe's blocks are fetched to read ingredients and modifications.
 .venv/bin/python scripts/sync_nyt.py
 ```
 
+Or send `/nyt` to the bot: it runs the same sync (`monica/ingestion/nyt_sync.py`)
+on the server, for real rather than as a dry run, and replies with what changed.
+An expired cookie is reported in the chat.
+
 Fetches your private notes from NYT's own JSON endpoint and merges them in.
 Nothing is ever deleted: notes are deduplicated on text, notes written in Notion
 survive, and a recipe that fails to fetch is reported and skipped rather than
@@ -415,6 +419,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_quality.py` | Concerns raised before approval; an ordinary seed week raises none |
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
+| `test_bot_nyt.py` | `/nyt` syncs notes and reports in the chat, including an expired cookie or any failure |
 | `test_wire.py` | Building the live orchestrator, with stubs for anything unconfigured |
 
 The suite checks behaviour, not live credentials. To check those, run

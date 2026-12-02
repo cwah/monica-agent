@@ -46,9 +46,14 @@ class InMemoryRecipeRepository:
     def upsert_recipe(self, recipe: Recipe) -> Recipe:
         existing = self._recipes.get(recipe.id)
         if existing is not None:
-            # Preserve household modifications on re-ingest, exactly as the
-            # Notion adapter must.
-            recipe = recipe.model_copy(update={"modifications": existing.modifications})
+            # Merge household modifications on re-ingest, exactly as the Notion
+            # adapter does. Keeping only the existing side here made a notes
+            # sync look like a no-op in tests while it wrote notes in production.
+            from .notion.repository import _merge_modifications
+
+            recipe = recipe.model_copy(update={
+                "modifications": _merge_modifications(existing.modifications, recipe.modifications)
+            })
         self._recipes[recipe.id] = recipe
         return recipe
 
