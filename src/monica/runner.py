@@ -7,6 +7,8 @@ every decision is testable with a fake clock:
 - **Weekly**: check health, then plan next week and hand back the state for an
   approval message. Never plans over a week already waiting or approved -
   a restart, or a manual /plan, must not produce a second competing plan.
+  /plan goes through the same `plan()`, so it shows a waiting plan again
+  rather than replacing it.
 - **Daily**: check health (alerting on change, not every day), and remind the
   human once if next week is still unapproved the day before the first order.
 
@@ -17,6 +19,7 @@ fails silently is worse than no job, because it looks like it is working.
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -81,6 +84,9 @@ class Runner:
     #: rather than every morning until someone fixes it.
     _last_alert: str = field(default="", init=False)
     _reminded: set[date] = field(default_factory=set, init=False)
+    #: /plan and the weekly job run on different threads; without this both
+    #: can see "none" and plan the same week twice.
+    _planning: threading.Lock = field(default_factory=threading.Lock, init=False)
 
     # -- health ----------------------------------------------------------
 
@@ -119,11 +125,22 @@ class Runner:
     # -- jobs ------------------------------------------------------------
 
     def weekly(self) -> Outcome:
-        week = next_sunday(self.clock())
+        return self.plan(next_sunday(self.clock()))
 
-        # A plan already waiting is left alone; its approval message went out
-        # when it was made, and the daily job reminds about it.
+    def plan(self, week: date) -> Outcome:
+        """Plan `week` unless it already has a plan; never a second one.
+
+        A waiting plan comes back with its state, so /plan can show it again.
+        The weekly job ignores that: its approval message went out when the
+        plan was made, and the daily job reminds about it.
+        """
+        with self._planning:
+            return self._plan(week)
+
+    def _plan(self, week: date) -> Outcome:
         status = self.week_status(week)
+        if status == "waiting":
+            return Outcome(status, week, state=dict(self.orchestrator.state(week).values))
         if status != "none":
             return Outcome(status, week, detail=f"week of {week} is already {status}")
 

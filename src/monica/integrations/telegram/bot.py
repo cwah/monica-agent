@@ -4,7 +4,9 @@ Three responsibilities:
 
 1. **Ingestion** - a pasted URL or an uploaded photo becomes a staged recipe the
    user confirms before it is written to Notion.
-2. **Planning** - /plan starts a graph run, which suspends at the approval node.
+2. **Planning** - /plan goes through the runner, exactly like the weekly job:
+   a week already waiting is shown again, an approved one is left alone, and
+   only a week with no plan is planned, after a health check.
 3. **Resuming** - a button tap resumes the suspended run with a decision.
 
 Authorisation is a hard allowlist on chat id. This bot can eventually place
@@ -56,6 +58,7 @@ class MonicaBot:
         recipes,
         llm=None,
         nyt_cookie: str | None = None,
+        runner=None,
     ) -> None:
         self._token = token
         self._allowed = set(allowed_chat_ids)
@@ -63,6 +66,9 @@ class MonicaBot:
         self._recipes = recipes
         self._llm = llm
         self._nyt_cookie = nyt_cookie
+        #: `monica.runner.Runner`; /plan needs it so a manual plan cannot
+        #: replace one waiting for approval.
+        self._runner = runner
         #: One NYT sync at a time; a second tap while one runs would race it.
         self._nyt_running = False
         #: Recipes parsed but not yet confirmed, keyed by a short token.
@@ -111,7 +117,9 @@ class MonicaBot:
             return
         self._approval_chat = update.effective_chat.id
 
-        week = next_sunday()
+        # The runner's clock is in the household's timezone; the server's is
+        # usually UTC, which is already Sunday on a Saturday evening.
+        week = next_sunday(self._runner.clock() if self._runner else None)
         if ctx.args:
             try:
                 week = date.fromisoformat(ctx.args[0])
@@ -119,9 +127,24 @@ class MonicaBot:
                 await update.message.reply_text("Date must be YYYY-MM-DD.")
                 return
 
+        if self._runner is None:
+            await update.message.reply_text("Planning is not wired on this bot; see scripts/run_monica.py.")
+            return
+
         await update.message.reply_text(f"Planning week of {week:%b %-d}...")
-        state = self._orchestrator.plan_week(week)
-        await self._send_approval(update.effective_chat.id, ctx, state, week)
+        # Planning reads Notion and takes a while; keep the bot responsive.
+        outcome = await asyncio.to_thread(self._runner.plan, week)
+        chat = update.effective_chat.id
+        if outcome.kind == "planned":
+            await self._send_approval(chat, ctx, outcome.state, week)
+        elif outcome.kind == "waiting":
+            await update.message.reply_text(
+                f"The week of {week:%b %-d} is already waiting for approval. Here it is again:"
+            )
+            await self._send_approval(chat, ctx, outcome.state, week)
+        elif outcome.kind == "approved":
+            await update.message.reply_text(f"The week of {week:%b %-d} is already approved.")
+        # blocked and failed: the runner has already sent the reason and the fix.
 
     async def cmd_status(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
@@ -302,7 +325,8 @@ class MonicaBot:
             if approved
             else "Replanning without that meal..."
         )
-        state = self._orchestrator.resume(week, decision)
+        # Approval writes the pantry to Notion; keep the bot responsive.
+        state = await asyncio.to_thread(self._orchestrator.resume, week, decision)
 
         if state.get("status") == "awaiting_approval" or "grocery_list" in state:
             await self._send_approval(query.message.chat_id, None, state, week)
