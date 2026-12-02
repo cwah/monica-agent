@@ -49,6 +49,9 @@ SCHEMAS: dict[str, dict] = {
         "Tags": {"multi_select": {"options": []}},
         "Baby Notes": {"rich_text": {}},
         "Serve With": {"rich_text": {}},
+        # Notion's own page-creation time: set automatically, read-only, and
+        # already correct for every existing recipe. Monica never writes it.
+        "Added": {"created_time": {}},
     },
     "Pantry": {
         "Name": {"title": {}},
