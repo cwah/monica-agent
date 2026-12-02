@@ -73,20 +73,21 @@ def main() -> int:
         return NEEDS_HUMAN
     log.info("wired: %s", report)
 
-    bot = MonicaBot(
-        token=settings.telegram_bot_token,
-        allowed_chat_ids=settings.telegram_allowed_chat_ids,
-        orchestrator=orch,
-        recipes=orch.recipes,
-        nyt_cookie=settings.nyt_cookie or None,
-    )
-    approver._bot = bot
     runner = Runner(
         orchestrator=orch,
         notify=notifier.send,
         health=run_checks,
         clock=lambda: datetime.now(tz).date(),
     )
+    bot = MonicaBot(
+        token=settings.telegram_bot_token,
+        allowed_chat_ids=settings.telegram_allowed_chat_ids,
+        orchestrator=orch,
+        recipes=orch.recipes,
+        nyt_cookie=settings.nyt_cookie or None,
+        runner=runner,
+    )
+    approver._bot = bot
 
     async def weekly(ctx) -> None:
         # The graph is synchronous and slow (Notion); keep the bot responsive.

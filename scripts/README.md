@@ -394,7 +394,7 @@ must fix configuration" - restarting would only repeat the alert.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 224 tests, ~8s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 244 tests, ~9s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -419,6 +419,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_quality.py` | Concerns raised before approval; an ordinary seed week raises none |
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
+| `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_bot_nyt.py` | `/nyt` syncs notes and reports in the chat, including an expired cookie or any failure |
 | `test_wire.py` | Building the live orchestrator, with stubs for anything unconfigured |
 
