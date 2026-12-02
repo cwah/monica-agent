@@ -78,6 +78,7 @@ def main() -> int:
         allowed_chat_ids=settings.telegram_allowed_chat_ids,
         orchestrator=orch,
         recipes=orch.recipes,
+        nyt_cookie=settings.nyt_cookie or None,
     )
     approver._bot = bot
     runner = Runner(
