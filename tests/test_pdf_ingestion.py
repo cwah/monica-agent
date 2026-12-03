@@ -324,3 +324,18 @@ def test_a_carb_only_accompaniment_does_not_invent_a_protein():
         serve_with=["crusty bread"],
     )
     assert not _is_complete_meal(salad)
+
+
+def test_plain_fish_is_a_protein_but_fish_sauce_and_stock_are_not():
+    """NYT writes "4 white fish fillets"; without the bare word such a recipe
+    imported with no protein and could never be planned."""
+    from monica.ingestion.normalize import parse_ingredient_line
+    from monica.ingredients import infer_proteins
+
+    def proteins(line):
+        return infer_proteins([parse_ingredient_line(line)])
+
+    assert proteins("4 (5- to 7-ounce) white fish fillets") == ["fish"]
+    assert proteins("2 tablespoons fish sauce") == []
+    assert proteins("4 cups fish stock") == []
+    assert proteins("1 pound shellfish") == []

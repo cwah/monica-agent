@@ -14,7 +14,7 @@ from monica.ingestion.nyt import (
     NytCookingClient,
     recipe_id_from_url,
 )
-from monica.ingestion.nyt_sync import summarise, sync_notes
+from monica.ingestion.nyt_sync import messages, summarise, sync_notes
 from monica.integrations.memory import InMemoryRecipeRepository
 from monica.models.recipe import HouseholdModification
 from monica.seed import loader
@@ -239,3 +239,118 @@ def test_memory_repository_merges_notes_like_notion_does():
         "modifications": [HouseholdModification(note="new", source="nyt_private_note")],
     }))
     assert _notes(repo, "r0") == ["old", "new"]
+
+
+# --- Recipe Box folder: what is on rotation but not in Monica ----------------
+
+FOLDER = 137329882
+
+
+def _item(rid, title=None, kind="recipe"):
+    return {"id": int(rid), "name": title or f"Dish n{rid}", "type": kind,
+            "url": f"https://cooking.nytimes.com/recipes/{rid}-dish"}
+
+
+def _nyt_server(folder_items, *, notes=None, per_page=48, count=None, folder_status=200,
+                folder_name="On Rotation"):
+    """Notes and Recipe Box folder endpoints behind one fake transport."""
+    seen_pages = []
+
+    def handler(request):
+        if "recipe_box_search" in request.url.path:
+            if folder_status != 200:
+                return httpx.Response(folder_status)
+            assert request.url.params["collection_id"] == str(FOLDER)
+            page = int(request.url.params["page"])
+            seen_pages.append(page)
+            chunk = folder_items[(page - 1) * per_page: page * per_page]
+            return httpx.Response(200, json={
+                "name": folder_name, "collectables": chunk,
+                "collectables_count": len(folder_items) if count is None else count,
+            })
+        rid = request.url.path.split("/")[4]
+        return httpx.Response(200, json=[{"body": b, "created_at": 1786218451303}
+                                         for b in (notes or {}).get(rid, [])])
+
+    client = client_for(handler)
+    client.seen_pages = seen_pages
+    return client
+
+
+def test_a_folder_is_read_across_every_page():
+    items = [_item(i) for i in range(1, 54)]           # 48 + 5
+    client = _nyt_server(items)
+    result = client.collection(FOLDER)
+    assert result.fetched and len(result.recipes) == 53
+    assert client.seen_pages == [1, 2]
+    assert result.name == "On Rotation"
+
+
+def test_a_short_folder_is_a_failure_not_a_smaller_folder():
+    """If pages stop before the stated count, some recipes were never seen -
+    reporting the rest would make the unseen ones look imported."""
+    result = _nyt_server([_item(1), _item(2)], count=60).collection(FOLDER)
+    assert result.fetched is False
+    assert "60" in result.error
+
+
+def test_a_failed_folder_fetch_is_reported_as_such():
+    result = _nyt_server([], folder_status=500).collection(FOLDER)
+    assert result.fetched is False and result.error
+
+
+@pytest.mark.parametrize("status", [401, 403])
+def test_an_expired_cookie_on_the_folder_raises(status):
+    with pytest.raises(NotAuthenticated):
+        _nyt_server([], folder_status=status).collection(FOLDER)
+
+
+def test_only_recipes_are_listed_from_a_folder():
+    items = [_item(1), {"id": 9, "type": "guide", "name": "How to braise"}]
+    result = _nyt_server(items).collection(FOLDER)
+    assert [s.id for s in result.recipes] == ["1"]
+
+
+def test_missing_is_the_folder_minus_the_library():
+    repo = _library(n1=[], plain=[])
+    client = _nyt_server([_item(1), _item(7, "Zucchini Bake"), _item(5, "apple Cake")])
+    report = sync_notes(repo, client, collection_id=FOLDER)
+    assert [s.title for s in report.missing] == ["apple Cake", "Zucchini Bake"]
+
+
+def test_no_folder_configured_means_no_folder_check():
+    report = sync_notes(_library(n1=[]), _nyt_server([_item(7)]))
+    assert report.collection is None
+    assert len(messages(report)) == 1
+
+
+def test_a_failed_folder_never_reads_as_nothing_missing():
+    report = sync_notes(_library(n1=[]), _nyt_server([], folder_status=500), collection_id=FOLDER)
+    text = "\n".join(m.text for m in messages(report))
+    assert report.missing == []
+    assert "Could not read" in text
+    assert "are in Monica" not in text
+
+
+def test_an_expired_cookie_on_the_folder_is_reported():
+    """Notes can succeed and the folder still be refused; the chat must say so."""
+    client = _nyt_server([], notes={"1": ["n"]}, folder_status=401)
+    report = sync_notes(_library(n1=[]), client, collection_id=FOLDER)
+    assert report.auth_error
+    assert "cookie" in summarise(report).lower()
+
+
+def test_a_long_missing_list_is_split_across_messages_with_every_recipe_offered():
+    items = [_item(i, f"Recipe {i}") for i in range(1000, 1075)]
+    report = sync_notes(_library(plain=[]), _nyt_server(items), collection_id=FOLDER)
+    out = messages(report)[1:]
+    assert [len(m.importable) for m in out] == [30, 30, 15]
+    assert {s.id for m in out for s in m.importable} == {str(i) for i in range(1000, 1075)}
+    assert "75 of 75" in out[0].text
+    assert all(len(m.text) <= 4096 for m in out)
+
+
+def test_everything_imported_says_so():
+    report = sync_notes(_library(n1=[]), _nyt_server([_item(1)]), collection_id=FOLDER)
+    assert "all 1 recipes are in Monica" in messages(report)[-1].text
+    assert messages(report)[-1].importable == []

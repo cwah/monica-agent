@@ -196,6 +196,23 @@ Or send `/nyt` to the bot: it runs the same sync (`monica/ingestion/nyt_sync.py`
 on the server, for real rather than as a dry run, and replies with what changed.
 An expired cookie is reported in the chat.
 
+**Recipes on rotation but not in Monica.** With `MONICA_NYT_COLLECTION_ID` set to
+a Recipe Box folder (the number in the folder's URL; "On Rotation" is
+`137329882`), both also list every recipe in that folder that is not in Notion
+yet. In Telegram each comes with an **Import** button: tapping it reads that one
+recipe from your NYT account (the same API and cookie as the notes, never the
+page), shows it with your NYT notes already attached, and saves it only when you
+tap Save. Pasting an NYT recipe link into the bot does the same. The list
+shrinks as you import; to stop a recipe appearing, take it out of the folder.
+
+Check what lands as cuisine "other" after importing: NYT rarely tags cuisine and
+the name-based guess misses many dishes, and "other" loses the household's
+cuisine preference in scoring. Set it in Notion. A recipe with no recognisable
+protein (a side salad) is flagged at import; it cannot be planned until one is
+set. A folder that cannot be read completely is
+reported as such, never as "nothing missing". Leave the setting empty to skip
+the check.
+
 Fetches your private notes from NYT's own JSON endpoint and merges them in.
 Nothing is ever deleted: notes are deduplicated on text, notes written in Notion
 survive, and a recipe that fails to fetch is reported and skipped rather than
@@ -460,7 +477,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 244 tests, ~9s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 276 tests, ~9s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -486,7 +503,8 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
-| `test_bot_nyt.py` | `/nyt` syncs notes and reports in the chat, including an expired cookie or any failure |
+| `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |
+| `test_nyt_import.py` | NYT recipes from the account API: exact lines, no HTML, the real rating, failures never half-imported |
 | `test_wire.py` | Building the live orchestrator, with stubs for anything unconfigured |
 
 The suite checks behaviour, not live credentials. To check those, run

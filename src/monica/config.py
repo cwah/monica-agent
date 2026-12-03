@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -38,6 +38,16 @@ class Settings(BaseSettings):
     #: The user's own NYT-S session cookie, for reading their own private notes.
     #: Expires every few weeks; a 401 from the API means re-paste it.
     nyt_cookie: str = ""
+    #: The Recipe Box folder whose recipes belong in Monica ("On Rotation").
+    #: /nyt lists the ones not yet in the library. Empty turns that check off.
+    #: The id is in the folder's URL: cooking.nytimes.com/.../collections/<id>
+    nyt_collection_id: int | None = None
+
+    @field_validator("nyt_collection_id", mode="before")
+    @classmethod
+    def _blank_is_off(cls, value):
+        # .env.example ships the key empty; that means "off", not a crash.
+        return None if isinstance(value, str) and not value.strip() else value
 
     # -- LLM -------------------------------------------------------------
     anthropic_api_key: str = ""
