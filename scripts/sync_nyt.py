@@ -7,6 +7,10 @@ Reads every recipe in Notion that has a cooking.nytimes.com source URL, fetches
 its private notes from the app's JSON endpoint, and merges them in. Safe to run
 on a schedule.
 
+With MONICA_NYT_COLLECTION_ID set, it then lists the recipes in that Recipe Box
+folder ("On Rotation") that are not in Notion yet. It only lists them; import
+one by tapping its button after /nyt in Telegram, or pasting its link to the bot.
+
 Two guarantees worth knowing:
 
 - **Nothing is ever deleted.** Notes are merged, deduplicated on text. A recipe
@@ -51,7 +55,7 @@ def main() -> int:
     notion = Client(auth=settings.notion_token)
     recipes = NotionRecipeRepository(notion, settings.notion_recipes_db)
     with NytCookingClient(settings.nyt_cookie) as nyt:
-        report = sync_notes(recipes, nyt, dry_run=DRY)
+        report = sync_notes(recipes, nyt, dry_run=DRY, collection_id=settings.nyt_collection_id)
 
     print(f"{len(report.outcomes)} of {report.library_size} recipes have an NYT source URL\n")
     for o in report.outcomes:
@@ -71,6 +75,14 @@ def main() -> int:
     print(f"\n{added} notes added, {unchanged} recipes unchanged, {failed} failed")
     if failed:
         print("Failed recipes keep whatever they already had - nothing was removed.")
+
+    folder = report.collection
+    if folder is not None and not folder.fetched:
+        print(f"\nCould not read Recipe Box folder {folder.collection_id}: {folder.error}")
+    elif folder is not None:
+        print(f"\n{folder.name}: {len(report.missing)} of {len(folder.recipes)} not in Monica yet")
+        for s in report.missing:
+            print(f"  - {s.title[:56]:<58} {s.url}")
     if DRY:
         print("Dry run. Re-run without --dry-run to write.")
     return 0

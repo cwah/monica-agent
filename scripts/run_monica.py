@@ -88,6 +88,7 @@ def main() -> int:
         orchestrator=orch,
         recipes=orch.recipes,
         nyt_cookie=settings.nyt_cookie or None,
+        nyt_collection_id=settings.nyt_collection_id,
         runner=runner,
     )
     approver._bot = bot

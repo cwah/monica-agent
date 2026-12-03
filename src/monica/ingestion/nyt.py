@@ -39,11 +39,22 @@ log = logging.getLogger(__name__)
 BASE = "https://cooking.nytimes.com"
 NOTES_PATH = "/api/v2/recipes/{recipe_id}/private_notes"
 RECIPE_PATH = "/api/v2/users/me/recipes/{recipe_id}"
+#: The Recipe Box's own listing, one folder at a time. (`user_relationships/
+#: saved_recipes` looks like a list but is a lookup: a POST of ids the page
+#: already has, answering which are saved. It cannot discover anything.)
+COLLECTION_PATH = "/api/v2/users/me/search/recipe_box_search"
+PAGE_SIZE = 48
+#: 48 a page; far beyond any real folder, so hitting it means paging is broken.
+MAX_PAGES = 100
 TIMEOUT = 20
 
 
 class NotAuthenticated(RuntimeError):
     """The cookie is missing, malformed or expired."""
+
+
+class RecipeUnavailable(RuntimeError):
+    """One recipe could not be read; the cookie itself may still be fine."""
 
 
 @dataclass
@@ -52,6 +63,29 @@ class NoteSyncResult:
     notes: list[HouseholdModification] = field(default_factory=list)
     #: True when the endpoint answered. False means we learned nothing, which is
     #: NOT the same as "no notes" and must never be written back as a deletion.
+    fetched: bool = False
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class SavedRecipe:
+    id: str
+    title: str
+    url: str
+
+
+@dataclass
+class CollectionResult:
+    """One Recipe Box folder, complete or not at all.
+
+    `fetched=False` means we could not read the whole folder, which is NOT the
+    same as an empty one: reporting a partial folder would make recipes look
+    imported when they were simply on a page that failed to load.
+    """
+
+    collection_id: int
+    name: str = ""
+    recipes: list[SavedRecipe] = field(default_factory=list)
     fetched: bool = False
     error: str | None = None
 
@@ -160,6 +194,75 @@ class NytCookingClient:
                     )
                 )
         return result
+
+    def collection(self, collection_id: int) -> CollectionResult:
+        """Every recipe in one Recipe Box folder, following the pages."""
+        result = CollectionResult(collection_id=collection_id)
+        seen: dict[str, SavedRecipe] = {}
+        listed = 0
+        for page in range(1, MAX_PAGES + 1):
+            try:
+                response = self._client.get(COLLECTION_PATH, params={
+                    "q": "", "per_page": PAGE_SIZE, "page": page, "collection_id": collection_id,
+                })
+            except httpx.HTTPError as exc:
+                result.error = f"request failed on page {page}: {exc}"
+                return result
+            if response.status_code in (401, 403):
+                raise NotAuthenticated(
+                    f"NYT rejected the cookie ({response.status_code}) - it has probably expired"
+                )
+            if response.status_code != 200:
+                result.error = f"HTTP {response.status_code} on page {page}"
+                return result
+            try:
+                payload = response.json()
+                items = payload["collectables"]
+                total = int(payload["collectables_count"])
+            except (ValueError, KeyError, TypeError):
+                result.error = f"unexpected response on page {page} - cookie may be invalid"
+                return result
+
+            result.name = payload.get("name") or result.name
+            listed += len(items)
+            for item in items:
+                if item.get("type") == "recipe" and item.get("id") is not None:
+                    rid = str(item["id"])
+                    seen[rid] = SavedRecipe(rid, item.get("name") or "", item.get("url") or "")
+            if not items or listed >= total:
+                break
+        else:
+            result.error = f"stopped after {MAX_PAGES} pages"
+            return result
+
+        if listed < total:
+            result.error = f"folder lists {total} items but only {listed} came back"
+            return result
+        result.recipes = list(seen.values())
+        result.fetched = True
+        return result
+
+    def recipe(self, recipe_id: str) -> dict:
+        """The whole recipe from the user's own account: ingredients by part,
+        numbered steps, yield, time, tags, rating. Raises on any failure - a
+        half-read recipe must never be offered for import."""
+        try:
+            response = self._client.get(RECIPE_PATH.format(recipe_id=recipe_id))
+        except httpx.HTTPError as exc:
+            raise RecipeUnavailable(f"request failed: {exc}") from exc
+        if response.status_code in (401, 403):
+            raise NotAuthenticated(
+                f"NYT rejected the cookie ({response.status_code}) - it has probably expired"
+            )
+        if response.status_code != 200:
+            raise RecipeUnavailable(f"HTTP {response.status_code}")
+        try:
+            data = response.json()
+        except ValueError as exc:
+            raise RecipeUnavailable("expected JSON, got something else - cookie may be invalid") from exc
+        if not isinstance(data, dict) or not data.get("name"):
+            raise RecipeUnavailable("response has no recipe in it")
+        return data
 
     def average_rating(self, recipe_id: str) -> tuple[float, int] | None:
         """The published reader average, as (stars, number of ratings).

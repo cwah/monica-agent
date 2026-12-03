@@ -95,6 +95,9 @@ _PROTEIN_WORDS: dict[str, str] = {
     "ham": "pork", "sausage": "pork", "chorizo": "pork", "lap cheong": "pork",
     "salmon": "fish", "cod": "fish", "tuna": "fish", "trout": "fish",
     "halibut": "fish", "tilapia": "fish", "snapper": "fish",
+    # Bare "fish" too: NYT writes "4 white fish fillets". Fish sauce and fish
+    # stock are stripped before matching, and \b keeps "shellfish" out.
+    "fish": "fish", "haddock": "fish", "hake": "fish", "sea bass": "fish",
     "shrimp": "shellfish", "prawn": "shellfish", "crab": "shellfish",
     "scallop": "shellfish", "clam": "shellfish", "mussel": "shellfish",
     "tofu": "tofu", "bean curd": "tofu", "tempeh": "tofu",

@@ -21,7 +21,7 @@ import logging
 from datetime import date, timedelta
 from typing import Any
 
-from telegram import Update
+from telegram import LinkPreviewOptions, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -58,6 +58,7 @@ class MonicaBot:
         recipes,
         llm=None,
         nyt_cookie: str | None = None,
+        nyt_collection_id: int | None = None,
         runner=None,
     ) -> None:
         self._token = token
@@ -66,6 +67,7 @@ class MonicaBot:
         self._recipes = recipes
         self._llm = llm
         self._nyt_cookie = nyt_cookie
+        self._nyt_collection_id = nyt_collection_id
         #: `monica.runner.Runner`; /plan needs it so a manual plan cannot
         #: replace one waiting for approval.
         self._runner = runner
@@ -109,7 +111,7 @@ class MonicaBot:
         self._approval_chat = update.effective_chat.id
         await update.message.reply_text(
             "Send a recipe link or a photo to add it. /plan builds next week. "
-            "/nyt pulls your NYT Cooking notes into the library."
+            "/nyt pulls your NYT Cooking notes in and lists On Rotation recipes not yet imported."
         )
 
     async def cmd_plan(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -168,14 +170,14 @@ class MonicaBot:
             return
 
         from ...ingestion.nyt import NotAuthenticated, NytCookingClient
-        from ...ingestion.nyt_sync import summarise, sync_notes
+        from ...ingestion.nyt_sync import messages, sync_notes
 
         def run():
             with NytCookingClient(self._nyt_cookie) as nyt:
-                return sync_notes(self._recipes, nyt)
+                return sync_notes(self._recipes, nyt, collection_id=self._nyt_collection_id)
 
         self._nyt_running = True
-        await update.message.reply_text("Checking NYT Cooking for new notes...")
+        await update.message.reply_text("Checking NYT Cooking for new notes and recipes...")
         try:
             # Reading the library from Notion takes a while; keep the bot responsive.
             report = await asyncio.to_thread(run)
@@ -188,7 +190,53 @@ class MonicaBot:
             return
         finally:
             self._nyt_running = False
-        await update.message.reply_text(summarise(report))
+        # Dozens of recipe links would otherwise each unfurl into a preview card.
+        quiet = LinkPreviewOptions(is_disabled=True)
+        for message in messages(report):
+            await update.message.reply_text(
+                message.text,
+                link_preview_options=quiet,
+                reply_markup=kb.nyt_import_keyboard(message.importable) if message.importable else None,
+            )
+
+    async def _stage_nyt(self, reply, recipe_id: str) -> None:
+        """Read one recipe from the user's NYT account and stage it for Save.
+
+        Used by the Import buttons and by a pasted NYT link. The page itself is
+        never fetched - NYT asks AI crawlers not to, and the API is exact.
+        """
+        if not self._nyt_cookie:
+            await reply("NYT Cooking is not set up: MONICA_NYT_COOKIE is empty on the server.")
+            return
+
+        from ...ingestion.nyt import NotAuthenticated, NytCookingClient, RecipeUnavailable
+        from ...ingestion.nyt_import import ingest_nyt
+
+        def run():
+            with NytCookingClient(self._nyt_cookie) as nyt:
+                return ingest_nyt(nyt, recipe_id)
+
+        try:
+            result = await asyncio.to_thread(run)
+        except NotAuthenticated as exc:
+            await reply(f"Could not import: {exc}. Paste a fresh NYT-S cookie into "
+                        "MONICA_NYT_COOKIE on the server.")
+            return
+        except RecipeUnavailable as exc:
+            await reply(f"NYT would not give me recipe {recipe_id}: {exc}")
+            return
+        except Exception as exc:  # report, never crash the bot
+            log.exception("nyt import failed for %s", recipe_id)
+            await reply(f"Importing recipe {recipe_id} failed: {exc}")
+            return
+
+        token = result.recipe.id[:40]
+        self._staging[token] = result
+        await reply(
+            render.render_ingestion(result),
+            parse_mode=ParseMode.MARKDOWN,
+            reply_markup=kb.ingestion_keyboard(token),
+        )
 
     # -- ingestion -------------------------------------------------------
 
@@ -201,6 +249,14 @@ class MonicaBot:
 
         match = re.search(URL_PATTERN, update.message.text or "")
         if not match:
+            return
+
+        from ...ingestion.nyt import recipe_id_from_url
+
+        nyt_id = recipe_id_from_url(match.group()) if "cooking.nytimes.com" in match.group() else None
+        if nyt_id:
+            await update.message.reply_text("Reading that recipe from your NYT account...")
+            await self._stage_nyt(update.message.reply_text, nyt_id)
             return
         await update.message.reply_text("Reading that recipe...")
 
@@ -264,6 +320,12 @@ class MonicaBot:
                 return
             saved = self._recipes.upsert_recipe(result.recipe)
             await query.edit_message_text(f"Saved *{saved.title}*.", parse_mode=ParseMode.MARKDOWN)
+            return
+
+        if action == kb.ACTION_IMPORT_NYT:
+            # A new message, so the list keeps its buttons for the next import.
+            await query.message.reply_text("Reading that recipe from your NYT account...")
+            await self._stage_nyt(query.message.reply_text, key)
             return
 
         if action == kb.ACTION_DISCARD_INGEST:

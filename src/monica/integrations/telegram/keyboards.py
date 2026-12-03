@@ -20,6 +20,7 @@ ACTION_SHOW_LIST = "list"
 ACTION_SWAP = "swap"
 ACTION_CONFIRM_INGEST = "ing+"
 ACTION_DISCARD_INGEST = "ing-"
+ACTION_IMPORT_NYT = "nyt+"
 
 
 def encode(action: str, key: str) -> str:
@@ -71,3 +72,11 @@ def ingestion_keyboard(staging_key: str) -> InlineKeyboardMarkup:
             ]
         ]
     )
+
+
+def nyt_import_keyboard(recipes) -> InlineKeyboardMarkup:
+    """One button per NYT recipe; the key is its NYT id, which always fits."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(r.title[:60] or r.id, callback_data=encode(ACTION_IMPORT_NYT, r.id))]
+        for r in recipes
+    ])
