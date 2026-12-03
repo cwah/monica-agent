@@ -7,3 +7,4 @@ token*.json
 credentials*.json
 checkpoints.sqlite*
 seed/local.yaml
+.DS_Store
