@@ -79,7 +79,7 @@ def help_text() -> str:
     lines = [f"/{name} - {description}" for name, _, description in COMMANDS]
     lines += [
         "",
-        "Send a recipe link or a photo to import a recipe.",
+        "Send a recipe link, a photo or a PDF to import a recipe.",
         "On cook nights Monica asks after dinner whether you made it, and takes a note.",
     ]
     return "\n".join(lines)
@@ -386,7 +386,8 @@ class MonicaBot:
             await update.message.reply_text(NOTE_USAGE)
             return
 
-        library = await asyncio.to_thread(self._recipes.list_recipes, only_active=False)
+        # Titles only: the full library is a request per page, half a minute.
+        library = await asyncio.to_thread(self._recipes.recipe_index)
         matches = cooked.match_recipes(library, query)
         if not matches:
             await update.message.reply_text(
@@ -625,14 +626,19 @@ class MonicaBot:
 
         Saving over an existing recipe would rewrite every property from the
         parsed copy - Times Cooked, your rating, anything edited in Notion - so
-        a recipe that is already there is not offered again.
+        a recipe that is already there is not offered again. One that only
+        looks like a saved recipe is offered, with the match named and the
+        button reading "Save anyway".
         """
+        from ...ingestion.duplicates import find_similar
+
         try:
-            existing = await asyncio.to_thread(self._recipes.get_recipe, result.recipe.id)
+            library = await asyncio.to_thread(self._recipes.recipe_index)
         except Exception as exc:  # report, never crash the bot
-            log.exception("looking up %s failed", result.recipe.id)
+            log.exception("reading the recipe index failed")
             await reply(f"Could not check whether {result.recipe.title} is already saved: {exc}")
             return
+        existing = next((r for r in library if r.id == result.recipe.id), None)
         if existing is not None:
             await reply(
                 f"{existing.title} is already in your library, so nothing was imported. "
@@ -640,16 +646,20 @@ class MonicaBot:
             )
             return
 
+        similar = find_similar(result.recipe, library)
         token = result.recipe.id[:40]
         self._staging[token] = result
         if cover:
             self._covers[token] = cover
         else:
             self._covers.pop(token, None)
+        text = render.render_ingestion(result)
+        if similar:
+            text = render.render_similar(similar) + "\n\n" + text
         await reply(
-            render.render_ingestion(result),
+            text,
             parse_mode=ParseMode.HTML,
-            reply_markup=kb.ingestion_keyboard(token),
+            reply_markup=kb.ingestion_keyboard(token, similar=bool(similar)),
         )
 
     async def _save_staged(self, query, key: str) -> None:

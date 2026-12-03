@@ -25,6 +25,7 @@ from .recipe import (
     HouseholdModification,
     Ingredient,
     Recipe,
+    RecipeSummary,
     ResolvedRecipe,
     SourceRating,
 )
@@ -58,6 +59,7 @@ __all__ = [
     "Protein",
     "Quantity",
     "Recipe",
+    "RecipeSummary",
     "ReheatQuality",
     "ResolvedRecipe",
     "RuleKind",

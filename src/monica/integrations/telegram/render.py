@@ -134,6 +134,14 @@ def render_ingestion(result) -> str:
     return "\n".join(lines)
 
 
+def render_similar(similar) -> str:
+    """Leads a preview when the library already has something like it."""
+    lines = [_b("Already in your library?")]
+    lines += [f"\N{WARNING SIGN} {_e(s.title)} ({_e(s.reason)})" for s in similar]
+    lines.append(_i("Save anyway only if this is a different dish."))
+    return "\n".join(lines)
+
+
 def render_saved(title: str) -> str:
     return f"Saved {_b(title)}."
 

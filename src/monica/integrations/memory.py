@@ -32,6 +32,14 @@ class InMemoryRecipeRepository:
     def get_recipe(self, recipe_id: str) -> Recipe | None:
         return self._recipes.get(recipe_id)
 
+    def recipe_index(self):
+        from ..models import RecipeSummary
+
+        return [
+            RecipeSummary(id=r.id, title=r.title, source_url=str(r.source_url) if r.source_url else None)
+            for r in self._recipes.values()
+        ]
+
     def record_cook(self, recipe_id: str, *, rating: int | None = None) -> Recipe | None:
         recipe = self._recipes.get(recipe_id)
         if recipe is None:

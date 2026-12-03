@@ -74,11 +74,14 @@ def swap_keyboard(week_start: date, recipe_ids: list[str]) -> InlineKeyboardMark
     return InlineKeyboardMarkup(rows)
 
 
-def ingestion_keyboard(staging_key: str) -> InlineKeyboardMarkup:
+def ingestion_keyboard(staging_key: str, *, similar: bool = False) -> InlineKeyboardMarkup:
+    """`similar`: the library has a recipe that looks like this one, so saving
+    is a decision to keep both - the button says so."""
+    save = "Save anyway" if similar else "Save"
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton("Save", callback_data=encode(ACTION_CONFIRM_INGEST, staging_key)),
+                InlineKeyboardButton(save, callback_data=encode(ACTION_CONFIRM_INGEST, staging_key)),
                 InlineKeyboardButton("Discard", callback_data=encode(ACTION_DISCARD_INGEST, staging_key)),
             ]
         ]

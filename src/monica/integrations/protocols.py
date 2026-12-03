@@ -25,6 +25,7 @@ from ..models import (
     PantrySnapshot,
     Quantity,
     Recipe,
+    RecipeSummary,
 )
 
 
@@ -35,6 +36,11 @@ class RecipeRepository(Protocol):
     def list_recipes(self, *, only_active: bool = True) -> list[Recipe]: ...
 
     def get_recipe(self, recipe_id: str) -> Recipe | None: ...
+
+    def recipe_index(self) -> list[RecipeSummary]:
+        """Every recipe's id, title and source link, active or not. One cheap
+        read, for finding a recipe by name and spotting duplicates."""
+        ...
 
     def upsert_recipe(self, recipe: Recipe) -> Recipe:
         """Create or update. Must preserve the Household Modifications block."""
