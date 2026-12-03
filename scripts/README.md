@@ -499,6 +499,21 @@ sudo -iu monica bash -c 'cd ~/home && git pull && .venv/bin/python scripts/check
 sudo systemctl restart monica
 ```
 
+Or in one go from your own machine. It refuses to pull over local changes on
+the server, pulls only if that is a fast-forward, and restarts only if the
+health check passes:
+
+```bash
+gcloud compute ssh monica --zone=us-west1-b --command 'sudo -iu monica bash -c "cd ~/home && test -z \"\$(git status --porcelain)\" && git pull --ff-only && .venv/bin/python scripts/check_health.py" && sudo systemctl restart monica'
+```
+
+Keep the backslash in `\$(git status --porcelain)`. Without it, the shell you
+log in with runs `git status` in your own home directory, before `sudo`. That
+directory is not a repository, so the result is always empty and the
+local-changes check passes whatever is on the server. It went unnoticed for
+several deploys; the only sign was a `fatal: not a git repository` line in the
+output.
+
 If `pyproject.toml` changed, also run `uv pip install -e ".[dev]"` as `monica`
 before restarting.
 
