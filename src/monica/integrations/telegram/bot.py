@@ -210,8 +210,60 @@ class MonicaBot:
             await update.message.reply_text(
                 message.text,
                 link_preview_options=quiet,
-                reply_markup=kb.nyt_import_keyboard(message.importable) if message.importable else None,
+                reply_markup=(
+                    kb.nyt_import_keyboard(message.importable, import_all=message.import_all)
+                    if message.importable else None
+                ),
             )
+
+    async def _import_all_nyt(self, query, step: str) -> None:
+        """Import every missing On Rotation recipe after one confirmation.
+
+        One tap writes dozens of Notion pages, so it asks once - in place of
+        reviewing each recipe, not in addition to it.
+        """
+        reply = query.message.reply_text
+        if step == "ask":
+            await reply(
+                "Import every On Rotation recipe not yet in Monica, without reviewing each? "
+                "Recipes NYT will not return, or that come back without ingredients or "
+                "steps, are skipped and listed.",
+                reply_markup=kb.nyt_import_all_confirm_keyboard(),
+            )
+            return
+        if step != "go":
+            await query.edit_message_text("Cancelled - nothing imported.")
+            return
+        if not self._nyt_cookie or self._nyt_collection_id is None:
+            await query.edit_message_text(
+                "NYT Cooking is not set up: MONICA_NYT_COOKIE and MONICA_NYT_COLLECTION_ID "
+                "must both be set on the server."
+            )
+            return
+        if self._nyt_running:
+            await query.edit_message_text("An NYT sync or import is already running.")
+            return
+
+        from ...ingestion.nyt import NytCookingClient
+        from ...ingestion.nyt_sync import bulk_summary, import_missing
+
+        def run():
+            with NytCookingClient(self._nyt_cookie) as nyt:
+                return import_missing(self._recipes, nyt, self._nyt_collection_id)
+
+        self._nyt_running = True
+        await query.edit_message_text(
+            "Importing every missing recipe - a few seconds each. I will report when done."
+        )
+        try:
+            report = await asyncio.to_thread(run)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("nyt bulk import failed")
+            await reply(f"Import all failed before finishing: {exc}. Run /nyt to see what landed.")
+            return
+        finally:
+            self._nyt_running = False
+        await reply(bulk_summary(report), link_preview_options=LinkPreviewOptions(is_disabled=True))
 
     async def _stage_nyt(self, reply, recipe_id: str) -> None:
         """Read one recipe from the user's NYT account and stage it for Save.
@@ -340,6 +392,10 @@ class MonicaBot:
             # A new message, so the list keeps its buttons for the next import.
             await query.message.reply_text("Reading that recipe from your NYT account...")
             await self._stage_nyt(query.message.reply_text, key)
+            return
+
+        if action == kb.ACTION_IMPORT_ALL_NYT:
+            await self._import_all_nyt(query, key)
             return
 
         if action == kb.ACTION_DISCARD_INGEST:

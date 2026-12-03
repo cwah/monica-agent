@@ -203,7 +203,15 @@ yet. In Telegram each comes with an **Import** button: tapping it reads that one
 recipe from your NYT account (the same API and cookie as the notes, never the
 page), shows it with your NYT notes already attached, and saves it - with its
 photo as the Notion page cover - only when you
-tap Save. Pasting an NYT recipe link into the bot does the same. The list
+tap Save. Pasting an NYT recipe link into the bot does the same.
+
+**Import all** at the top of the list imports every missing recipe after one
+confirmation, with no per-recipe review: about 2-3 minutes for 34. What is
+missing is worked out when you confirm, so nothing is imported twice. A recipe
+NYT will not return, or that comes back without ingredients or steps, is
+skipped and named, and stays in the list for a one-by-one import. The closing
+summary lists recipes with no protein or cuisine "other" to fix in Notion. The
+list
 shrinks as you import; to stop a recipe appearing, take it out of the folder.
 
 Check what lands as cuisine "other" after importing: NYT rarely tags cuisine and
@@ -478,7 +486,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 285 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 297 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -506,6 +514,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |
 | `test_nyt_import.py` | NYT recipes from the account API: exact lines, no HTML, the real rating, failures never half-imported |
+| `test_nyt_bulk.py` | Import all: one confirmation, only what is missing now, bad recipes skipped and named, a failed save loses nothing else |
 | `test_render.py` | Every message is well-formed whatever the data holds (`sheet_pan`, `*`, `<`, `&`); uncaught errors reach the chat |
 | `test_wire.py` | Building the live orchestrator, with stubs for anything unconfigured |
 
