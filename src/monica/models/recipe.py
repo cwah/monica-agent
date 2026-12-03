@@ -108,6 +108,19 @@ class SourceRating(BaseModel):
     checked_on: date | None = None
 
 
+class RecipeSummary(BaseModel):
+    """What a recipe is called and where it came from - no ingredients.
+
+    Reading the full library from Notion is one request per page (half a
+    minute for 70 recipes); this is one query. Enough to find a recipe by
+    name or spot a duplicate.
+    """
+
+    id: str
+    title: str
+    source_url: str | None = None
+
+
 class Recipe(BaseModel):
     id: str
     title: str

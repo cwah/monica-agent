@@ -324,6 +324,17 @@ every property from the freshly parsed copy - Times Cooked, your rating,
 anything edited in Notion - so the bot says it is already there instead. Use
 `/note` to add to it.
 
+**One that only looks like a saved recipe is asked about.** If the library has
+a recipe with the same source link (any title; for NYT, the same recipe number)
+or a very similar name ("Chicken & Broccoli" next to "Chicken and Broccoli",
+"Easy Dan Dan Noodles" next to "Dan Dan Noodles"), the preview opens with
+*Already in your library?* naming the match, and the button reads **Save
+anyway**. Discard if it is the same dish. Different dishes that share an
+ingredient ("Pesto Salmon" and "Pesto-Roasted Salmon With Tomatoes and White
+Beans") are not flagged. The thresholds live in `ingestion/duplicates.py`,
+tuned on this library's titles, which `tests/test_duplicates.py` keeps. Import
+all from `/nyt` does not ask; that list comes from your own On Rotation folder.
+
 If Save fails (Notion times out), the recipe stays staged and the Save button
 comes back; tap it again. Parsing runs in the background, so the bot keeps
 answering while a page or the LLM takes its time.
@@ -406,11 +417,27 @@ something to fix.
 It never plans over a week that is already waiting or approved, so restarts
 and a manual `/plan` cannot produce competing plans.
 
-**Commands.** Send `/help` for the list, or type `/` for Telegram's menu. Monica
-registers the menu on every start, for the allowed chats only, so a stranger
-who finds the bot sees no commands. The handlers, `/help` and the menu all come
-from `COMMANDS` in `telegram/bot.py`; add a new command there and it appears
-in all three. If the menu doesn't show up, restart Telegram: clients cache it.
+**Commands.** Send `/help` for the list, or type `/` for Telegram's menu.
+
+| Command | What it does |
+|---|---|
+| `/plan` | Plan next week, or show the plan waiting for approval |
+| `/note <title words>: <note>` | Add a note to a recipe - see *Confirm what you actually cooked* |
+| `/nyt` | Pull in NYT Cooking notes and list recipes not yet imported |
+| `/status` | Whether a planning run is in progress |
+| `/help` | List the commands |
+| `/start` | Introduction and command list |
+
+No command is needed to import a recipe: send a link, a photo or a PDF - see
+*Adding a recipe from Telegram*. After dinner on cook nights Monica asks
+whether you made it and takes your reply as a note.
+
+Monica registers the menu on every start, for the allowed chats only, so a
+stranger who finds the bot sees no commands. The handlers, `/help` and the menu
+all come from `COMMANDS` in `telegram/bot.py`; add a new command there and it
+appears in all three - then add it to the table above, which is the one copy
+maintained by hand. If the menu doesn't show up, restart Telegram: clients
+cache it.
 
 **1. Make the bot.** In Telegram, message **@BotFather**, send `/newbot`, and
 follow the prompts; it replies with a token. Then send your new bot any
@@ -556,7 +583,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 337 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 359 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -583,6 +610,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
 | `test_bot_commands.py` | Every command has a handler and a `/help` line; the `/` menu is valid, set only for allowed chats, and a failure to set it is not fatal |
 | `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, an existing recipe never overwritten, a failed save kept staged; the Anthropic health check |
+| `test_duplicates.py` | Near-duplicates on the real library's titles: one pair of 2,628 flagged, reworded titles find their originals, the same link matches under any title; the bot asks with *Save anyway* and never reads the full library to check |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_cooked.py` | After dinner: asks only about tonight's cook in an approved plan, counts a cook once, the next message becomes its note; `/note` finds recipes by title words and saves only after a tap |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |

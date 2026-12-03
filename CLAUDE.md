@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 337 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 359 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -131,6 +131,10 @@ advisories carried to the human.
 - **Writes are idempotent per week.** `save_plan` finds the week's page and
   updates it; grocery rows carry a `Week Start` tag and are archived and
   rewritten. Replanning used to leave a second copy of everything behind.
+- **Anything interactive uses `recipe_index`, not `list_recipes`.** The full
+  library is one Notion request per page - 32 seconds for 73 recipes - and the
+  index (id, title, source link) is one query, under a second. Finding a
+  recipe by name and spotting duplicates need nothing more.
 - **`list_recipes` refuses a partial library.** Reading one recipe is several
   requests and Notion times out intermittently; silently returning 35 of 37
   recipes means planning from whatever loaded, with a slightly worse plan as the

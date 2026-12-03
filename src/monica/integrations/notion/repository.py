@@ -30,6 +30,7 @@ from ...models import (
     PantrySnapshot,
     Quantity,
     Recipe,
+    RecipeSummary,
     StapleRule,
     Unit,
 )
@@ -121,6 +122,25 @@ class NotionRecipeRepository(_DataSourceBacked):
         if skipped:
             log.error("%d recipe page(s) skipped: %s", len(skipped), skipped)
         return recipes
+
+    def recipe_index(self) -> list[RecipeSummary]:
+        summaries: list[RecipeSummary] = []
+        cursor = None
+        while True:
+            payload = {"data_source_id": self._ds, "page_size": 100}
+            if cursor:
+                payload["start_cursor"] = cursor
+            response = self._client.data_sources.query(**payload)
+            for page in response["results"]:
+                props = page.get("properties", {})
+                summaries.append(RecipeSummary(
+                    id=mappers.read_rich_text(props.get("Slug")) or page["id"],
+                    title=mappers.read_rich_text(props.get("Name")) or "Untitled",
+                    source_url=mappers.read_url(props.get("Source URL")),
+                ))
+            if not response.get("has_more"):
+                return summaries
+            cursor = response.get("next_cursor")
 
     def get_recipe(self, recipe_id: str) -> Recipe | None:
         response = self._client.data_sources.query(
