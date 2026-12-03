@@ -8,3 +8,6 @@ credentials*.json
 checkpoints.sqlite*
 seed/local.yaml
 .DS_Store
+
+# Recipe PDFs: printed copies of other sites' pages, kept locally for import only.
+recipes/
