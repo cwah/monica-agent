@@ -138,3 +138,28 @@ def test_nyt_cuisine_tags_fill_in_what_the_name_does_not():
     tagged = {**RECIPE, "name": "Tofu and Broccoli",
               "tag_categories": [{"key": "cuisine", "tags": ["Chinese American"]}]}
     assert ingest_nyt(_client(tagged), "1").recipe.cuisine is Cuisine.CHINESE
+
+
+def test_stray_whitespace_in_the_title_is_dropped():
+    """Seen live: "Fragrant Coconut Chicken and Sweet Potato " with a trailing space."""
+    spaced = {**RECIPE, "name": "Fragrant Coconut  Chicken and Sweet Potato "}
+    assert ingest_nyt(_client(spaced), "1").recipe.title == "Fragrant Coconut Chicken and Sweet Potato"
+
+
+def _crop(name, w, h):
+    return {"name": name, "width": w, "height": h, "url": f"https://static01.nyt.com/{name}.jpg"}
+
+
+def test_the_cover_is_the_widest_landscape_crop_that_fits_a_banner():
+    """Seen live: crops from 50px to 2048px, plus a portrait one for Pinterest."""
+    image = {"crops": [_crop("autocomplete", 50, 50), _crop("pinterest", 735, 1103),
+                       _crop("recipe_detail", 600, 423), _crop("rotd", 1500, 1000),
+                       _crop("ipad_jumbo_retina", 2048, 1443)]}
+    r = ingest_nyt(_client({**RECIPE, "image": image}), "1").recipe
+    assert str(r.cover_image_url) == "https://static01.nyt.com/rotd.jpg"
+
+
+def test_no_usable_image_means_no_cover_not_a_failure():
+    r = ingest_nyt(_client({**RECIPE, "image": {"crops": [_crop("pinterest", 735, 1103)]}}), "1").recipe
+    assert r.cover_image_url is None
+    assert ingest_nyt(_client(RECIPE), "1").recipe.cover_image_url is None

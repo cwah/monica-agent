@@ -201,7 +201,8 @@ a Recipe Box folder (the number in the folder's URL; "On Rotation" is
 `137329882`), both also list every recipe in that folder that is not in Notion
 yet. In Telegram each comes with an **Import** button: tapping it reads that one
 recipe from your NYT account (the same API and cookie as the notes, never the
-page), shows it with your NYT notes already attached, and saves it only when you
+page), shows it with your NYT notes already attached, and saves it - with its
+photo as the Notion page cover - only when you
 tap Save. Pasting an NYT recipe link into the bot does the same. The list
 shrinks as you import; to stop a recipe appearing, take it out of the folder.
 
@@ -477,7 +478,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 282 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 285 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
