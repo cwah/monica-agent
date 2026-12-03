@@ -26,7 +26,7 @@ import time
 from datetime import date, timedelta
 from typing import Any
 
-from telegram import LinkPreviewOptions, Update
+from telegram import BotCommand, BotCommandScopeChat, LinkPreviewOptions, Update
 from telegram.constants import ParseMode
 from telegram.ext import (
     Application,
@@ -52,6 +52,28 @@ URL_PATTERN = r"https?://\S+"
 NOTE_WINDOW_SECONDS = 12 * 3600
 
 NOTE_USAGE = "To add a note: /note <part of the recipe's title>: <your note>"
+
+#: Every command: (name, method, menu description). The one list behind the
+#: handlers, /help and Telegram's "/" menu, so a new command cannot be missing
+#: from any of them.
+COMMANDS = (
+    ("plan", "cmd_plan", "Plan next week, or show the plan waiting for approval"),
+    ("note", "cmd_note", "Add a note to a recipe: /note <title words>: <note>"),
+    ("nyt", "cmd_nyt", "Pull in NYT Cooking notes and list recipes not yet imported"),
+    ("status", "cmd_status", "Whether a planning run is in progress"),
+    ("help", "cmd_help", "List these commands"),
+    ("start", "cmd_start", "Introduction and command list"),
+)
+
+
+def help_text() -> str:
+    lines = [f"/{name} - {description}" for name, _, description in COMMANDS]
+    lines += [
+        "",
+        "Send a recipe link or a photo to import a recipe.",
+        "On cook nights Monica asks after dinner whether you made it, and takes a note.",
+    ]
+    return "\n".join(lines)
 
 
 def next_sunday(today: date | None = None) -> date:
@@ -101,18 +123,29 @@ class MonicaBot:
     # -- wiring ----------------------------------------------------------
 
     def build(self) -> Application:
-        app = Application.builder().token(self._token).build()
-        app.add_handler(CommandHandler("start", self.cmd_start))
-        app.add_handler(CommandHandler("plan", self.cmd_plan))
-        app.add_handler(CommandHandler("status", self.cmd_status))
-        app.add_handler(CommandHandler("nyt", self.cmd_nyt))
-        app.add_handler(CommandHandler("note", self.cmd_note))
+        app = Application.builder().token(self._token).post_init(self.register_commands).build()
+        for name, method, _ in COMMANDS:
+            app.add_handler(CommandHandler(name, getattr(self, method)))
         app.add_handler(MessageHandler(filters.Regex(URL_PATTERN), self.on_url))
         app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
         app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
         app.add_handler(CallbackQueryHandler(self.on_callback))
         app.add_error_handler(self.on_error)
         return app
+
+    async def register_commands(self, app: Application) -> None:
+        """Fill Telegram's "/" menu, for the allowed chats only.
+
+        A menu set for everyone would show any stranger what the bot does, when
+        an unknown chat is meant to get nothing at all. A failure here costs
+        only the menu, so it is logged rather than stopping the bot.
+        """
+        commands = [BotCommand(name, description) for name, _, description in COMMANDS]
+        for chat in self._allowed:
+            try:
+                await app.bot.set_my_commands(commands, scope=BotCommandScopeChat(chat))
+            except Exception:
+                log.exception("could not set the command menu for chat %s", chat)
 
     def run(self) -> None:
         self.build().run_polling()
@@ -145,11 +178,12 @@ class MonicaBot:
         if not self._authorized(update):
             return
         self._approval_chat = update.effective_chat.id
-        await update.message.reply_text(
-            "Send a recipe link or a photo to add it. /plan builds next week. "
-            "/nyt pulls your NYT Cooking notes in and lists On Rotation recipes not yet imported. "
-            "/note <part of a title>: <note> adds a note to a recipe."
-        )
+        await update.message.reply_text("Hi, I'm Monica - I plan the week's dinners.\n\n" + help_text())
+
+    async def cmd_help(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        await update.message.reply_text(help_text())
 
     async def cmd_plan(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
