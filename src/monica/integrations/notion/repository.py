@@ -259,8 +259,24 @@ class NotionRecipeRepository(_DataSourceBacked):
             }
         )
 
+    def add_note(self, recipe_id: str, note) -> Recipe | None:
+        recipe = self.get_recipe(recipe_id)
+        if recipe is None or not recipe.notion_page_id:
+            return None
+        merged = _merge_modifications(recipe.modifications, [note])
+        if len(merged) == len(recipe.modifications):
+            return recipe  # already there, under some spelling
+        recipe = recipe.model_copy(update={"modifications": merged})
+        self._replace_modifications_callout(recipe.notion_page_id, recipe)
+        return recipe
+
     def _replace_modifications_callout(self, page_id: str, recipe: Recipe) -> None:
-        """Delete the old callout and append a fresh one. Never edits siblings."""
+        """Append a fresh callout, then delete the old one. Never edits siblings.
+
+        In that order so a failure in between leaves the notes twice (healed by
+        the next merge) rather than not at all.
+        """
+        old = []
         for block in self._client.blocks.children.list(block_id=page_id).get("results", []):
             if block.get("type") != "callout":
                 continue
@@ -268,10 +284,12 @@ class NotionRecipeRepository(_DataSourceBacked):
                 t.get("plain_text", "") for t in block["callout"].get("rich_text", [])
             )
             if mappers.MODIFICATIONS_HEADING in heading:
-                self._client.blocks.delete(block_id=block["id"])
+                old.append(block["id"])
         self._client.blocks.children.append(
             block_id=page_id, children=[mappers.modifications_callout(recipe.modifications)]
         )
+        for block_id in old:
+            self._client.blocks.delete(block_id=block_id)
 
 
 class NotionPantryRepository(_DataSourceBacked):

@@ -9,6 +9,8 @@ it under systemd. It:
   plan to Telegram for approval, after a health check;
 - checks health every day at `MONICA_CHECK_TIME`, alerting once per problem,
   and reminds the day before the first order if a plan is still unapproved;
+- on cook nights at `MONICA_COOK_CHECK_TIME`, asks whether dinner happened,
+  logs it, and takes the reply as a note on that recipe;
 - answers the bot's buttons and commands in between.
 
 Refuses to start on stand-in data: if Notion, the calendar or Telegram is not
@@ -90,6 +92,7 @@ def main() -> int:
         nyt_cookie=settings.nyt_cookie or None,
         nyt_collection_id=settings.nyt_collection_id,
         runner=runner,
+        plans=orch.plans,
     )
     approver._bot = bot
 
@@ -104,6 +107,9 @@ def main() -> int:
     async def daily(ctx) -> None:
         await asyncio.to_thread(runner.daily)
 
+    async def cook_check(ctx) -> None:
+        await bot.send_cook_checks(ctx.bot)
+
     app = bot.build()
     jobs = app.job_queue
     jobs.run_daily(
@@ -113,6 +119,10 @@ def main() -> int:
         name="weekly-plan",
     )
     jobs.run_daily(daily, time=clock_time(settings.check_time, tz), name="daily-check")
+    if settings.cook_check_time.strip():
+        jobs.run_daily(
+            cook_check, time=clock_time(settings.cook_check_time, tz), name="cook-check"
+        )
 
     today = datetime.now(tz).date()
     started = (

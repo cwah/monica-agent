@@ -43,6 +43,18 @@ class InMemoryRecipeRepository:
         self._recipes[recipe_id] = updated
         return updated
 
+    def add_note(self, recipe_id: str, note) -> Recipe | None:
+        from .notion.repository import _merge_modifications
+
+        recipe = self._recipes.get(recipe_id)
+        if recipe is None:
+            return None
+        recipe = recipe.model_copy(update={
+            "modifications": _merge_modifications(recipe.modifications, [note])
+        })
+        self._recipes[recipe_id] = recipe
+        return recipe
+
     def upsert_recipe(self, recipe: Recipe) -> Recipe:
         existing = self._recipes.get(recipe.id)
         if existing is not None:

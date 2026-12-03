@@ -38,6 +38,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `MONICA_TELEGRAM_ALLOWED_CHAT_IDS` | a JSON list, `[123456789]`; a bare number is refused |
 | `MONICA_PLAN_DAY` / `_PLAN_TIME` | weekly plan; default `friday` / `09:00`. A day **name** - see below |
 | `MONICA_CHECK_TIME` | daily health check and approval reminder; default `08:00` |
+| `MONICA_COOK_CHECK_TIME` | on cook nights, "did you make it?" and a note; default `20:30`, blank turns it off |
 | `MONICA_TIMEZONE` | default `America/Los_Angeles`; set it, servers are often UTC |
 
 Put secrets in without them passing through a shell argument, where they land in
@@ -260,6 +261,26 @@ reported once and never changes.
 
 `--note` leaves a Notion comment, so it lands in the same review queue as any
 other feedback.
+
+**Telegram does this for you on cook nights.** At `MONICA_COOK_CHECK_TIME`
+(20:30 by default), for each meal cooked tonight in the week's *approved* plan,
+the bot asks "Did you make …?". **Made it** adds one to Times Cooked and marks
+the recipe on the week's plan page, exactly as `log_cook.py` does; tapping it
+twice counts once. Then it asks for notes: the next message you send (within
+12 hours) is saved to that recipe, or tap **No notes**. Leftover and flex
+nights are not asked about, and neither is an unapproved plan. If the plan
+can't be read, you get a message saying so.
+
+**`/note <part of a title>: <note>`** adds a note to any recipe, e.g.
+`/note pepper beef: half the sugar`. The words can come in any order; one
+match asks you to confirm with **Save**, several give a button each, and with
+no `: note` part it asks you to send the note next.
+
+Notes from Telegram are **household modifications** - the 📝 callout on the
+recipe page, the same place `/nyt` puts your NYT notes - not comments like
+`--note`. They are merged and deduplicated like any other note, and go to
+Notion only, never back to NYT. The write touches only the callout, so it cannot undo the
+Times Cooked count logged a moment earlier.
 
 ### Act on your comments
 
@@ -486,7 +507,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 297 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 320 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -512,6 +533,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
+| `test_cooked.py` | After dinner: asks only about tonight's cook in an approved plan, counts a cook once, the next message becomes its note; `/note` finds recipes by title words and saves only after a tap |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |
 | `test_nyt_import.py` | NYT recipes from the account API: exact lines, no HTML, the real rating, failures never half-imported |
 | `test_nyt_bulk.py` | Import all: one confirmation, only what is missing now, bad recipes skipped and named, a failed save loses nothing else |
