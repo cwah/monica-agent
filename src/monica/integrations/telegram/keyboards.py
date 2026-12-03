@@ -21,6 +21,8 @@ ACTION_SWAP = "swap"
 ACTION_CONFIRM_INGEST = "ing+"
 ACTION_DISCARD_INGEST = "ing-"
 ACTION_IMPORT_NYT = "nyt+"
+#: Key "ask" asks for confirmation, "go" imports, "no" cancels.
+ACTION_IMPORT_ALL_NYT = "nyt*"
 
 
 def encode(action: str, key: str) -> str:
@@ -74,9 +76,24 @@ def ingestion_keyboard(staging_key: str) -> InlineKeyboardMarkup:
     )
 
 
-def nyt_import_keyboard(recipes) -> InlineKeyboardMarkup:
-    """One button per NYT recipe; the key is its NYT id, which always fits."""
-    return InlineKeyboardMarkup([
+def nyt_import_keyboard(recipes, *, import_all: int = 0) -> InlineKeyboardMarkup:
+    """One button per NYT recipe; the key is its NYT id, which always fits.
+
+    `import_all` adds a first row offering to import every missing recipe. It
+    carries no ids - the set is worked out again when confirmed."""
+    rows = []
+    if import_all > 1:
+        rows.append([InlineKeyboardButton(
+            f"Import all {import_all}", callback_data=encode(ACTION_IMPORT_ALL_NYT, "ask"))])
+    rows += [
         [InlineKeyboardButton(r.title[:60] or r.id, callback_data=encode(ACTION_IMPORT_NYT, r.id))]
         for r in recipes
-    ])
+    ]
+    return InlineKeyboardMarkup(rows)
+
+
+def nyt_import_all_confirm_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("Yes, import all", callback_data=encode(ACTION_IMPORT_ALL_NYT, "go")),
+        InlineKeyboardButton("Cancel", callback_data=encode(ACTION_IMPORT_ALL_NYT, "no")),
+    ]])

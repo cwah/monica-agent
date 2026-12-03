@@ -14,17 +14,26 @@ Shared by `scripts/sync_nyt.py` and the bot's /nyt command, so they cannot drift
 
 from __future__ import annotations
 
+import logging
+import time
 from dataclasses import dataclass, field
 
 from ..integrations.notion.repository import _merge_modifications
+from ..models import Cuisine, Protein
 from ..models.recipe import HouseholdModification, Recipe
 from .nyt import (
     CollectionResult,
     NotAuthenticated,
     NytCookingClient,
+    RecipeUnavailable,
     SavedRecipe,
     recipe_id_from_url,
 )
+
+log = logging.getLogger(__name__)
+
+#: Telegram refuses messages over 4096 characters.
+MESSAGE_LIMIT = 4000
 
 #: Import buttons per message. Telegram's own cap is about 100; this keeps a
 #: message to one screen or so.
@@ -36,6 +45,8 @@ class ChatMessage:
     text: str
     #: Recipes to offer an Import button for, in this message.
     importable: list[SavedRecipe] = field(default_factory=list)
+    #: When set, also offer "Import all <n>" - on the first list message only.
+    import_all: int = 0
 
 
 @dataclass
@@ -93,10 +104,105 @@ def _find_missing(library: list[Recipe], nyt, collection_id: int, report: NotesS
         return
     if not report.collection.fetched:
         return
+    report.missing = _missing(library, report.collection)
+
+
+def _missing(library: list[Recipe], folder: CollectionResult) -> list[SavedRecipe]:
     have = {recipe_id_from_url(r.source_url) for r in library} - {None}
-    report.missing = sorted(
-        (s for s in report.collection.recipes if s.id not in have), key=lambda s: s.title.lower()
-    )
+    return sorted((s for s in folder.recipes if s.id not in have), key=lambda s: s.title.lower())
+
+
+# --- import everything missing, without a per-recipe review -------------------
+
+
+@dataclass
+class BulkImportReport:
+    folder_name: str = ""
+    imported: list[Recipe] = field(default_factory=list)
+    #: (title, why) for each recipe not imported. They stay in the folder, so
+    #: the next /nyt offers them again for a one-by-one import.
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+    #: The folder could not be read, so nothing was attempted.
+    folder_error: str | None = None
+    #: NYT refused the cookie part-way; recipes imported before it stand.
+    auth_error: str | None = None
+
+
+def import_missing(
+    recipes, nyt: NytCookingClient, collection_id: int, *, pause: float = 0.5
+) -> BulkImportReport:
+    """Import every folder recipe not in the library, straight to the library.
+
+    The missing set is worked out now, not taken from an earlier /nyt message:
+    anything imported one at a time since then must not be imported twice.
+
+    This replaces the per-recipe review, so it keeps only what that review
+    would have caught: a recipe that cannot be read, or that came back without
+    ingredients or steps, is skipped and named rather than saved half-empty.
+    """
+    from .nyt_import import ingest_nyt  # nyt_import -> web; keep this module light
+
+    report = BulkImportReport()
+    library = recipes.list_recipes(only_active=False)
+    try:
+        folder = nyt.collection(collection_id)
+    except NotAuthenticated as exc:
+        report.auth_error = str(exc)
+        return report
+    report.folder_name = folder.name
+    if not folder.fetched:
+        report.folder_error = folder.error
+        return report
+
+    for n, saved in enumerate(_missing(library, folder)):
+        if n:
+            time.sleep(pause)  # one person's pace, not a burst
+        try:
+            result = ingest_nyt(nyt, saved.id)
+        except NotAuthenticated as exc:
+            report.auth_error = str(exc)
+            return report
+        except RecipeUnavailable as exc:
+            report.skipped.append((saved.title, f"NYT would not return it ({exc})"))
+            continue
+        if result.needs_review:
+            report.skipped.append((saved.title, "; ".join(result.warnings) or "needs review"))
+            continue
+        try:
+            report.imported.append(recipes.upsert_recipe(result.recipe))
+        except Exception as exc:  # one failed write must not lose the rest
+            log.exception("could not save %s", saved.title)
+            report.skipped.append((saved.title, f"could not save to Notion ({exc})"))
+    return report
+
+
+def bulk_summary(report: BulkImportReport) -> str:
+    """One chat message: what landed, what did not and why, what needs a look."""
+    name = report.folder_name or "the Recipe Box folder"
+    if report.folder_error:
+        return f"Nothing imported: could not read {name} ({report.folder_error})."
+    lines: list[str] = []
+    if report.auth_error:
+        lines += [f"Stopped: NYT rejected the cookie ({report.auth_error}).",
+                  "Paste a fresh NYT-S cookie into MONICA_NYT_COOKIE on the server.", ""]
+    if not report.imported and not report.skipped and not report.auth_error:
+        return f"Nothing to import: every recipe in {name} is already in Monica."
+
+    lines.append(f"Imported {len(report.imported)} recipe(s) from {name}.")
+    no_protein = [r.title for r in report.imported if all(p is Protein.NONE for p in r.proteins)]
+    other = [r.title for r in report.imported if r.cuisine is Cuisine.OTHER]
+    if report.skipped:
+        lines += ["", f"Skipped {len(report.skipped)} - still in the folder, so /nyt offers them again:"]
+        lines += [f"- {title}: {why}" for title, why in report.skipped]
+    if no_protein:
+        lines += ["", "No protein recognised - set one in Notion or they cannot be planned:"]
+        lines += [f"- {t}" for t in no_protein]
+    if other:
+        lines += ["", (f"{len(other)} landed with cuisine \"other\", which costs them in "
+                       "scoring - worth setting in Notion:")]
+        lines += [f"- {t}" for t in other]
+    text = "\n".join(lines)
+    return text if len(text) <= MESSAGE_LIMIT else text[: MESSAGE_LIMIT - 20].rstrip() + "\n... (truncated)"
 
 
 def _sync_notes(recipes, library: list[Recipe], nyt, report: NotesSyncReport) -> None:
@@ -151,7 +257,7 @@ def messages(report: NotesSyncReport) -> list[ChatMessage]:
                     "Monica yet. Tap one to import it - you will see it before it is saved.")
         else:
             text = f"{name}, continued ({n + 1} of {len(chunks)}):"
-        out.append(ChatMessage(text, chunk))
+        out.append(ChatMessage(text, chunk, import_all=len(report.missing) if n == 0 else 0))
     return out
 
 

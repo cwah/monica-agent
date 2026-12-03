@@ -35,7 +35,7 @@ kitchen should be organized.
 ```bash
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 .venv/bin/python demo.py                            # full planning run, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 285 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 297 tests, ~10s, no network
 .venv/bin/ruff check src tests scripts              # lint
 ```
 
