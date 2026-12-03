@@ -89,10 +89,24 @@ class MonicaBot:
         app.add_handler(MessageHandler(filters.Regex(URL_PATTERN), self.on_url))
         app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
         app.add_handler(CallbackQueryHandler(self.on_callback))
+        app.add_error_handler(self.on_error)
         return app
 
     def run(self) -> None:
         self.build().run_polling()
+
+    async def on_error(self, update: object, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """Anything a handler did not catch. Without this the exception reached
+        only the log, and the chat sat on "Reading that recipe..." forever."""
+        log.error("unhandled error", exc_info=ctx.error)
+        chat = getattr(update, "effective_chat", None)
+        if chat is None or chat.id not in self._allowed:
+            return
+        try:
+            # Plain text: the error itself may be what broke the formatting.
+            await ctx.bot.send_message(chat_id=chat.id, text=f"Something went wrong: {ctx.error}")
+        except Exception:  # the report itself failed; the log has it
+            log.exception("could not report the error to the chat")
 
     # -- guards ----------------------------------------------------------
 
@@ -234,7 +248,7 @@ class MonicaBot:
         self._staging[token] = result
         await reply(
             render.render_ingestion(result),
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
             reply_markup=kb.ingestion_keyboard(token),
         )
 
@@ -270,7 +284,7 @@ class MonicaBot:
         self._staging[token] = result
         await update.message.reply_text(
             render.render_ingestion(result),
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
             reply_markup=kb.ingestion_keyboard(token),
         )
 
@@ -300,7 +314,7 @@ class MonicaBot:
         self._staging[token] = result
         await update.message.reply_text(
             render.render_ingestion(result),
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
             reply_markup=kb.ingestion_keyboard(token),
         )
 
@@ -319,7 +333,7 @@ class MonicaBot:
                 await query.edit_message_text("That recipe is no longer staged.")
                 return
             saved = self._recipes.upsert_recipe(result.recipe)
-            await query.edit_message_text(f"Saved *{saved.title}*.", parse_mode=ParseMode.MARKDOWN)
+            await query.edit_message_text(render.render_saved(saved.title), parse_mode=ParseMode.HTML)
             return
 
         if action == kb.ACTION_IMPORT_NYT:
@@ -353,7 +367,7 @@ class MonicaBot:
                 text = "Nothing to show yet."
 
             await query.edit_message_text(
-                text, parse_mode=ParseMode.MARKDOWN, reply_markup=kb.approval_keyboard(week)
+                text, parse_mode=ParseMode.HTML, reply_markup=kb.approval_keyboard(week)
             )
             return
 
@@ -411,7 +425,7 @@ class MonicaBot:
         if attention:
             text = attention + "\n\n" + text
         if grocery:
-            text += f"\n\n_{len(grocery.all_lines)} items across {len(grocery.orders)} orders._"
+            text += "\n\n" + render.render_item_count(len(grocery.all_lines), len(grocery.orders))
 
         bot = ctx.bot if ctx else None
         if bot is None:
@@ -422,7 +436,7 @@ class MonicaBot:
         await bot.send_message(
             chat_id=chat_id,
             text=text,
-            parse_mode=ParseMode.MARKDOWN,
+            parse_mode=ParseMode.HTML,
             reply_markup=kb.approval_keyboard(week),
         )
 

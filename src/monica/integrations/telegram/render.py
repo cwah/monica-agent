@@ -1,12 +1,34 @@
-"""Message rendering. Kept apart from handlers so it is unit-testable."""
+"""Message rendering. Kept apart from handlers so it is unit-testable.
+
+Messages are Telegram HTML, and every value that comes from data - a recipe
+title, an ingredient line, the plan's rationale, a note - goes through `_e`.
+They used to be Markdown, where an underscore in `sheet_pan` or a title opened
+an italic that never closed: Telegram then rejected the whole message, and the
+recipe preview (or the weekly approval) simply never arrived. Markdown cannot
+escape reliably inside bold or italic; HTML can.
+"""
 
 from __future__ import annotations
+
+from html import escape
 
 from ...models import Concern, GroceryList, MealPlan, Recipe
 
 
+def _e(value) -> str:
+    return escape(str(value), quote=False)
+
+
+def _b(value) -> str:
+    return f"<b>{_e(value)}</b>"
+
+
+def _i(value) -> str:
+    return f"<i>{_e(value)}</i>"
+
+
 def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
-    lines = [f"*Week of {plan.week_start:%b %-d}*", ""]
+    lines = [_b(f"Week of {plan.week_start:%b %-d}"), ""]
     for meal in plan.meals:
         title = recipes[meal.recipe_id].title if meal.recipe_id in recipes else meal.note
         marker = {"cook": "\N{FIRE}", "leftover": "\N{CLOCKWISE OPEN CIRCLE ARROW}", "flex": "\N{FORK AND KNIFE}"}[
@@ -15,21 +37,21 @@ def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
         suffix = ""
         recipe = recipes.get(meal.recipe_id) if meal.recipe_id else None
         if recipe and recipe.serve_with:
-            suffix = f"  _(with {', '.join(recipe.serve_with)})_"
-        lines.append(f"{marker} {meal.day:%a %-d} - {title or '-'}{suffix}")
+            suffix = "  " + _i(f"(with {', '.join(recipe.serve_with)})")
+        lines.append(f"{marker} {meal.day:%a %-d} - {_e(title or '-')}{suffix}")
 
     if plan.rationale:
-        lines += ["", f"_{plan.rationale}_"]
+        lines += ["", _i(plan.rationale)]
 
     advisories = [v for v in plan.violations if not v.blocking]
     if advisories:
-        lines += ["", "*Worth knowing*"]
-        lines += [f"\N{WARNING SIGN} {v.message}" for v in advisories]
+        lines += ["", _b("Worth knowing")]
+        lines += [f"\N{WARNING SIGN} {_e(v.message)}" for v in advisories]
 
     blocking = plan.blocking_violations
     if blocking:
-        lines += ["", "*Unresolved problems*"]
-        lines += [f"\N{CROSS MARK} {v.message}" for v in blocking]
+        lines += ["", _b("Unresolved problems")]
+        lines += [f"\N{CROSS MARK} {_e(v.message)}" for v in blocking]
 
     return "\n".join(lines)
 
@@ -42,30 +64,30 @@ def render_attention(concerns: list[Concern], grocery: GroceryList | None) -> st
     """
     lines: list[str] = []
     if concerns:
-        lines.append("*Before you approve*")
+        lines.append(_b("Before you approve"))
         for c in concerns:
-            lines.append(f"\N{WARNING SIGN} {c.message}")
+            lines.append(f"\N{WARNING SIGN} {_e(c.message)}")
             if c.ask:
-                lines.append(f"    _{c.ask}_")
+                lines.append(f"    {_i(c.ask)}")
     review = grocery.review_needed if grocery else []
     if review:
         if lines:
             lines.append("")
-        lines.append(f"*Check on the list* ({len(review)})")
+        lines.append(f"{_b('Check on the list')} ({len(review)})")
         lines += [
-            f"  \N{BULLET} {line.name}" + (f" - {line.note}" if line.note else "")
+            f"  \N{BULLET} {_e(line.name)}" + (f" - {_e(line.note)}" if line.note else "")
             for line in review
         ]
     return "\n".join(lines)
 
 
 def render_grocery(grocery: GroceryList) -> str:
-    lines = [f"*Shopping - week of {grocery.week_start:%b %-d}*"]
+    lines = [_b(f"Shopping - week of {grocery.week_start:%b %-d}")]
     for order in grocery.orders:
         lines += [
             "",
             (
-                f"*Order {order.index + 1}* - place {order.place_on:%a %b %-d}, "
+                f"{_b(f'Order {order.index + 1}')} - place {order.place_on:%a %b %-d}, "
                 f"covers {order.covers_start:%b %-d}-{order.covers_end:%b %-d}"
             ),
         ]
@@ -73,22 +95,22 @@ def render_grocery(grocery: GroceryList) -> str:
             ordinary = [i for i in items if not i.specialty]
             if not ordinary:
                 continue
-            lines.append(f"_{category.value}_")
-            lines += [f"  \N{BULLET} {line.render()}" for line in ordinary]
+            lines.append(_i(category.value))
+            lines += [f"  \N{BULLET} {_e(line.render())}" for line in ordinary]
 
     if grocery.specialty:
-        lines += ["", "*Stock up* - not Whole Foods; keeps for months"]
-        lines += [f"  \N{BULLET} {line.render()}" for line in grocery.specialty]
+        lines += ["", f"{_b('Stock up')} - not Whole Foods; keeps for months"]
+        lines += [f"  \N{BULLET} {_e(line.render())}" for line in grocery.specialty]
 
     if grocery.review_needed:
-        lines += ["", "*Check these*"]
+        lines += ["", _b("Check these")]
         lines += [
-            f"  \N{WARNING SIGN} {line.name}" + (f" - {line.note}" if line.note else "")
+            f"  \N{WARNING SIGN} {_e(line.name)}" + (f" - {_e(line.note)}" if line.note else "")
             for line in grocery.review_needed
         ]
 
     if grocery.excluded:
-        lines += ["", f"_Omitted: {len(grocery.excluded)} items (pantry stock, staples, never-order)_"]
+        lines += ["", _i(f"Omitted: {len(grocery.excluded)} items (pantry stock, staples, never-order)")]
 
     return "\n".join(lines)
 
@@ -96,17 +118,25 @@ def render_grocery(grocery: GroceryList) -> str:
 def render_ingestion(result) -> str:
     recipe = result.recipe
     lines = [
-        f"*{recipe.title}*",
-        f"via {result.method}"
+        _b(recipe.title),
+        f"via {_e(result.method)}"
         + (" \N{WARNING SIGN} needs review" if result.needs_review else ""),
         "",
-        f"Serves {recipe.servings} | {recipe.total_minutes or '?'} min | {recipe.vessel.value}",
+        _e(f"Serves {recipe.servings} | {recipe.total_minutes or '?'} min | {recipe.vessel.value}"),
         "",
-        "*Ingredients*",
+        _b("Ingredients"),
     ]
-    lines += [f"  \N{BULLET} {i.raw_text}" for i in recipe.ingredients[:25]]
+    lines += [f"  \N{BULLET} {_e(i.raw_text)}" for i in recipe.ingredients[:25]]
     if len(recipe.ingredients) > 25:
         lines.append(f"  ... and {len(recipe.ingredients) - 25} more")
     if result.warnings:
-        lines += ["", *[f"\N{WARNING SIGN} {w}" for w in result.warnings]]
+        lines += ["", *[f"\N{WARNING SIGN} {_e(w)}" for w in result.warnings]]
     return "\n".join(lines)
+
+
+def render_saved(title: str) -> str:
+    return f"Saved {_b(title)}."
+
+
+def render_item_count(items: int, orders: int) -> str:
+    return _i(f"{items} items across {orders} orders.")
