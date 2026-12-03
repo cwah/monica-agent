@@ -10,7 +10,9 @@ Two passes, neither of which costs an LLM call:
    broken across line wraps, and print-plugin endpoints rather than articles.
 2. **Covers** - any recipe without one gets the social preview image from its
    source page. PDF-sourced recipes already have the photo embedded in the file;
-   this is mainly for recipes imported from a URL, NYT included.
+   this is mainly for recipes imported from a URL. NYT recipes get theirs from
+   the user's own account API, never the page (see CLAUDE.md) - NYT imports now
+   arrive with a cover, so this only matters for older ones.
 
 Sites that refuse automated requests simply get skipped and reported - several
 recipe sites return 403 to anything that is not a browser, and Monica does not
@@ -47,15 +49,16 @@ OG_IMAGE_REVERSED = re.compile(
 
 def fetch_preview_image(url: str) -> tuple[str | None, str]:
     """(image url, note). A site that refuses us is a note, not an error."""
+    from monica.ingestion.nyt import recipe_id_from_url
+
+    nyt_id = recipe_id_from_url(url) if "cooking.nytimes.com" in url else None
+    if nyt_id:
+        return _nyt_cover(nyt_id)
     headers = {
         "User-Agent": "Monica/0.1 (personal meal planner)",
         "Referer": "https://" + httpx.URL(url).host + "/",
         "Accept": "text/html",
     }
-    if "nytimes.com" in url and settings.nyt_cookie:
-        from monica.ingestion.nyt import cookie_header
-
-        headers["Cookie"] = cookie_header(settings.nyt_cookie)
     try:
         response = httpx.get(url, headers=headers, timeout=20, follow_redirects=True)
     except httpx.HTTPError as exc:
@@ -67,6 +70,21 @@ def fetch_preview_image(url: str) -> tuple[str | None, str]:
         if match:
             return match.group(1), "ok"
     return None, "no preview image on the page"
+
+
+def _nyt_cover(recipe_id: str) -> tuple[str | None, str]:
+    """From the account API, as the import does - NYT pages are never fetched."""
+    from monica.ingestion.nyt import NotAuthenticated, NytCookingClient, RecipeUnavailable
+    from monica.ingestion.nyt_import import cover_url
+
+    if not settings.nyt_cookie:
+        return None, "MONICA_NYT_COOKIE not set"
+    try:
+        with NytCookingClient(settings.nyt_cookie) as nyt:
+            image = cover_url(nyt.recipe(recipe_id))
+    except (NotAuthenticated, RecipeUnavailable) as exc:
+        return None, str(exc)
+    return (image, "ok") if image else (None, "NYT has no landscape image for it")
 
 
 def main() -> int:
