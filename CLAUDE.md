@@ -28,6 +28,8 @@ venv (`langgraph-checkpoint-sqlite`, `pillow`, the Google client, `ruff`), each
 discovered as a runtime failure. Re-run the install above rather than chasing
 them one at a time.
 
+`docs/DECISIONS.md` logs operational decisions (host, supervision, schedule,
+OAuth, channel) with the alternatives weighed; add an entry when one changes.
 `scripts/README.md` is the operator runbook: every script, what it reads and
 writes, what it needs in `.env`, and a troubleshooting table.
 `scripts/evaluate.py N` measures plan quality over N weeks and is the fastest
@@ -151,12 +153,21 @@ advisories carried to the human.
   after load, so a short read returns an empty list indistinguishable from "no
   notes", and writing that back erases real notes. Star ratings and the COOKED
   badge are exposed by no endpoint; `log_cook.py` owns those.
+  **NYT recipes are imported through the same API** (`ingestion/nyt_import.py`):
+  `/api/v2/users/me/recipes/{id}`, one recipe, with the user's own subscription
+  cookie, only when they tap Import or paste the link - a decision the user made.
+  Pages are still never fetched. The Recipe Box folder listing is
+  `users/me/search/recipe_box_search?collection_id=`; `user_relationships/
+  saved_recipes` looks like a list but is a POST lookup of ids already known.
+  Ingredient and step text carries HTML links, and `avg_rating` is rounded
+  (4.4 arrives as 5) - use `rating.value`.
 - **Several recipe sites refuse automated fetching, and some ask not to be
   crawled.** The Woks of Life, RecipeTin Eats and NYT Cooking disallow
   `anthropic-ai` and `Claude-Web` in robots.txt; others return Cloudflare 403s.
-  Do not work around either. The PDF route exists for exactly this: a page
-  printed from the user's own browser keeps its text layer, so quantities are
-  exact characters rather than an OCR guess.
+  Do not work around either. NYT is the one exception, through the user's own
+  account API above, never its pages. For the rest, the PDF route exists for
+  exactly this: a page printed from the user's own browser keeps its text
+  layer, so quantities are exact characters rather than an OCR guess.
 
 ## Working in this repo
 
