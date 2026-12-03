@@ -31,7 +31,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 |---|---|
 | `MONICA_NOTION_TOKEN` | anything touching Notion |
 | `MONICA_NOTION_RECIPES_DB` / `_PANTRY_DB` / `_PLANS_DB` / `_GROCERY_DB` | printed by `bootstrap_notion.py` |
-| `MONICA_ANTHROPIC_API_KEY` | parsing recipes from PDFs and URLs |
+| `MONICA_ANTHROPIC_API_KEY` | parsing recipes from PDFs, photos and pages without recipe markup - in the bot and `import_pdfs.py` |
 | `MONICA_NYT_COOKIE` | syncing your NYT Cooking notes |
 | `MONICA_CHECKPOINT_DB` | optional; defaults to `checkpoints.sqlite` |
 | `MONICA_TELEGRAM_BOT_TOKEN` | approvals and alerts - from @BotFather |
@@ -301,6 +301,33 @@ request per row.
 
 ---
 
+## Adding a recipe from Telegram
+
+Send the bot any of these. Each becomes a preview (title, servings, time,
+ingredients, warnings) with **Save** and **Discard**; nothing is written to
+Notion until you tap Save.
+
+| Send | How it is read | Needs |
+|---|---|---|
+| An NYT Cooking link | Your account's API, as `/nyt` does: exact lines, the cover photo, your notes | `MONICA_NYT_COOKIE` |
+| Any other recipe link | The page's recipe markup; the LLM only if there is none | the LLM for pages without markup |
+| A PDF | The same as `import_pdfs.py`: the source URL from the printed header, the text layer, the dish photo as cover. The caption, if any, is a title hint | the LLM |
+| A photo | The LLM reads the image; the caption is a title hint. Flagged for review - quantities read off an image are the likeliest to be wrong | the LLM |
+
+**For sites that refuse automated fetching** (The Woks of Life, RecipeTin Eats,
+anything behind Cloudflare), print the recipe to PDF in your browser and send
+the PDF. A failed link says so. Telegram lets the bot fetch files up to 20 MB;
+a larger PDF is refused before downloading.
+
+**A recipe already in the library is not offered again.** Save would rewrite
+every property from the freshly parsed copy - Times Cooked, your rating,
+anything edited in Notion - so the bot says it is already there instead. Use
+`/note` to add to it.
+
+If Save fails (Notion times out), the recipe stays staged and the Save button
+comes back; tap it again. Parsing runs in the background, so the bot keeps
+answering while a page or the LLM takes its time.
+
 ## Importing a folder of PDFs
 
 ```bash
@@ -423,8 +450,8 @@ there to use it.
 .venv/bin/python scripts/check_health.py
 ```
 
-Every line must read `ok` (a `WARN` for NYT is fine - it only affects the notes
-sync). A `FAIL` names its fix. A Notion schema behind the code shows as missing
+Every line must read `ok` (a `WARN` for NYT or Anthropic is fine - they only
+affect the notes sync and reading photos and PDFs). A `FAIL` names its fix. A Notion schema behind the code shows as missing
 properties: run `bootstrap_notion.py <parent page id>`, which only adds.
 
 **5. Run it under systemd.** Edit the user and paths in
@@ -529,7 +556,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 325 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 337 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -555,6 +582,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
 | `test_bot_commands.py` | Every command has a handler and a `/help` line; the `/` menu is valid, set only for allowed chats, and a failure to set it is not fatal |
+| `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, an existing recipe never overwritten, a failed save kept staged; the Anthropic health check |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_cooked.py` | After dinner: asks only about tonight's cook in an approved plan, counts a cook once, the next message becomes its note; `/note` finds recipes by title words and saves only after a tap |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |

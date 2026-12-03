@@ -7,7 +7,7 @@ printing; the decisions live here.
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -17,8 +17,52 @@ from ..config import settings
 from ..ingredients import infer_cuisine, infer_proteins
 from ..models import Cuisine, Protein, Recipe, SourceRating
 from .pdf import extract_cover_image, extract_rating, extract_source_url, ingest_pdf
+from .web import IngestionResult
 
 log = logging.getLogger(__name__)
+
+
+@dataclass
+class PreparedPdf:
+    """One recipe PDF, parsed and ready to save, with its photo if it has one."""
+
+    result: IngestionResult
+    source_url: str | None
+    #: (data, filename, media type), for the Notion cover.
+    cover: tuple[bytes, str, str] | None
+
+
+def prepare_pdf(pdf: Path, llm, *, title_hint: str | None = None) -> PreparedPdf:
+    """Parse a recipe PDF the household saved. One LLM call.
+
+    Shared by the folder import and the Telegram bot, so a PDF lands the same
+    way whichever route it took.
+    """
+    url = extract_source_url(pdf)
+    result = ingest_pdf(pdf, llm=llm, source_url=url, title_hint=title_hint or pdf.stem)
+    # A PDF the household saved is a recipe they chose. That is the same
+    # signal as putting one in the NYT recipe box, so it clears the quality
+    # floor - which exists to filter recipes the *agent* proposes, not ones a
+    # human picked.
+    recipe = result.recipe.model_copy(update={"user_vetted": True})
+
+    inferred = infer_proteins(recipe.resolved(1).ingredients)
+    if inferred and all(p is Protein.NONE for p in recipe.proteins):
+        recipe = recipe.model_copy(update={"proteins": [Protein(p) for p in inferred]})
+
+    cuisine = infer_cuisine(recipe.title, url)
+    if cuisine and recipe.cuisine is Cuisine.OTHER:
+        recipe = recipe.model_copy(update={"cuisine": Cuisine(cuisine)})
+
+    rating = extract_rating(pdf)
+    if rating:
+        stars, count = rating
+        recipe = recipe.model_copy(update={
+            "source_rating": SourceRating(
+                stars=Decimal(str(stars)), review_count=count, checked_on=date.today()
+            )
+        })
+    return PreparedPdf(replace(result, recipe=recipe), url, extract_cover_image(pdf))
 
 
 @dataclass
@@ -52,32 +96,8 @@ def import_pdf_folder(
     results: list[ImportResult] = []
     for pdf in pdfs:
         try:
-            url = extract_source_url(pdf)
-            result = ingest_pdf(pdf, llm=llm, source_url=url, title_hint=pdf.stem)
-            # A PDF in the recipes folder is a recipe the household chose and
-            # saved. That is the same signal as putting one in the NYT recipe
-            # box, so it clears the quality floor - which exists to filter
-            # recipes the *agent* proposes, not ones a human picked.
-            recipe = result.recipe.model_copy(update={"user_vetted": True})
-
-            inferred = infer_proteins(recipe.resolved(1).ingredients)
-            if inferred and all(p is Protein.NONE for p in recipe.proteins):
-                recipe = recipe.model_copy(
-                    update={"proteins": [Protein(p) for p in inferred]}
-                )
-
-            cuisine = infer_cuisine(recipe.title, url)
-            if cuisine and recipe.cuisine is Cuisine.OTHER:
-                recipe = recipe.model_copy(update={"cuisine": Cuisine(cuisine)})
-
-            rating = extract_rating(pdf)
-            if rating:
-                stars, count = rating
-                recipe = recipe.model_copy(update={
-                    "source_rating": SourceRating(
-                        stars=Decimal(str(stars)), review_count=count, checked_on=date.today()
-                    )
-                })
+            prepared = prepare_pdf(pdf, llm)
+            result, recipe, url = prepared.result, prepared.result.recipe, prepared.source_url
         except Exception as exc:
             log.exception("could not parse %s", pdf)
             results.append(ImportResult(pdf, "failed", detail=str(exc)[:160]))
@@ -103,7 +123,7 @@ def import_pdf_folder(
 
         saved = repo.upsert_recipe(recipe)
         cover_set = False
-        image = extract_cover_image(pdf)
+        image = prepared.cover
         if image and saved.notion_page_id:
             data, name, media = image
             cover_set = repo.set_cover_from_bytes(saved.notion_page_id, data, name, media)

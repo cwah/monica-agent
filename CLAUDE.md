@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 325 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 337 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -105,7 +105,9 @@ advisories carried to the human.
   written `1/2` in one place and `½` in another. A single note (Telegram's
   `/note` and after-dinner prompt) goes through `add_note`, which writes only
   the callout: `upsert_recipe` rewrites every property from the copy it is
-  given, and would put back a Times Cooked logged a moment earlier.
+  given, and would put back a Times Cooked logged a moment earlier. For the
+  same reason the bot will not stage a recipe already in the library: Save
+  would overwrite the human's edits with a freshly parsed copy.
 - **Count and mass are never interconverted.** `models/quantity.py` refuses to
   add cloves to heads and the line is split and flagged `needs_review` rather
   than guessing a conversion.
