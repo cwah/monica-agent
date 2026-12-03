@@ -23,6 +23,15 @@ ACTION_DISCARD_INGEST = "ing-"
 ACTION_IMPORT_NYT = "nyt+"
 #: Key "ask" asks for confirmation, "go" imports, "no" cancels.
 ACTION_IMPORT_ALL_NYT = "nyt*"
+#: After dinner. The key is `cooked.Cook.key`: the day and an index, so the cook
+#: is found again from the plan even after a restart.
+ACTION_COOKED = "ck+"
+ACTION_NOT_COOKED = "ck-"
+#: /note: the key is a staged-note token; "nt-" cancels a whole group.
+ACTION_NOTE_TARGET = "nt+"
+ACTION_NOTE_CANCEL = "nt-"
+#: Declines the note the after-dinner prompt asked for.
+ACTION_NO_NOTES = "nt0"
 
 
 def encode(action: str, key: str) -> str:
@@ -97,3 +106,30 @@ def nyt_import_all_confirm_keyboard() -> InlineKeyboardMarkup:
         InlineKeyboardButton("Yes, import all", callback_data=encode(ACTION_IMPORT_ALL_NYT, "go")),
         InlineKeyboardButton("Cancel", callback_data=encode(ACTION_IMPORT_ALL_NYT, "no")),
     ]])
+
+
+def cooked_keyboard(cook_key: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("Made it", callback_data=encode(ACTION_COOKED, cook_key)),
+        InlineKeyboardButton("Didn't", callback_data=encode(ACTION_NOT_COOKED, cook_key)),
+    ]])
+
+
+def no_notes_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup([[
+        InlineKeyboardButton("No notes", callback_data=encode(ACTION_NO_NOTES, "x")),
+    ]])
+
+
+def note_target_keyboard(choices: list[tuple[str, str]], group: str, *, save: bool) -> InlineKeyboardMarkup:
+    """`choices` is (token, title). One choice with a note in hand reads "Save";
+    several are a pick-one list."""
+    if save and len(choices) == 1:
+        rows = [[InlineKeyboardButton("Save", callback_data=encode(ACTION_NOTE_TARGET, choices[0][0]))]]
+    else:
+        rows = [
+            [InlineKeyboardButton(title[:60], callback_data=encode(ACTION_NOTE_TARGET, token))]
+            for token, title in choices
+        ]
+    rows.append([InlineKeyboardButton("Cancel", callback_data=encode(ACTION_NOTE_CANCEL, group))])
+    return InlineKeyboardMarkup(rows)

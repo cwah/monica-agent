@@ -145,6 +145,8 @@ class Orchestrator:
         self.households = households
         #: The bot's recipe ingestion writes here too.
         self.recipes = recipes
+        #: The bot logs cooks here.
+        self.plans = plans
         self.graph = build_graph(
             recipes=recipes,
             pantry=pantry,

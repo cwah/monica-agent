@@ -1,6 +1,6 @@
 """Telegram bot: the only human interface.
 
-Three responsibilities:
+Four responsibilities:
 
 1. **Ingestion** - a pasted URL or an uploaded photo becomes a staged recipe the
    user confirms before it is written to Notion.
@@ -8,6 +8,9 @@ Three responsibilities:
    a week already waiting is shown again, an approved one is left alone, and
    only a week with no plan is planned, after a health check.
 3. **Resuming** - a button tap resumes the suspended run with a decision.
+4. **After dinner** - on a cook night it asks whether the meal happened, logs
+   it, and takes the next message as a note on that recipe. /note does the
+   same for any recipe, found by part of its title.
 
 Authorisation is a hard allowlist on chat id. This bot can eventually place
 grocery orders, so an unknown chat gets nothing, not even an error that confirms
@@ -18,6 +21,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import secrets
+import time
 from datetime import date, timedelta
 from typing import Any
 
@@ -32,6 +37,7 @@ from telegram.ext import (
     filters,
 )
 
+from ... import cooked
 from ...graph.state import ApprovalDecision
 from ...models import GroceryList, MealPlan
 from . import keyboards as kb
@@ -40,6 +46,12 @@ from . import render
 log = logging.getLogger(__name__)
 
 URL_PATTERN = r"https?://\S+"
+
+#: How long after "Made it" the next message still counts as that recipe's
+#: note. Past it, a message typed the next day would land on last night's dish.
+NOTE_WINDOW_SECONDS = 12 * 3600
+
+NOTE_USAGE = "To add a note: /note <part of the recipe's title>: <your note>"
 
 
 def next_sunday(today: date | None = None) -> date:
@@ -60,6 +72,7 @@ class MonicaBot:
         nyt_cookie: str | None = None,
         nyt_collection_id: int | None = None,
         runner=None,
+        plans=None,
     ) -> None:
         self._token = token
         self._allowed = set(allowed_chat_ids)
@@ -71,6 +84,13 @@ class MonicaBot:
         #: `monica.runner.Runner`; /plan needs it so a manual plan cannot
         #: replace one waiting for approval.
         self._runner = runner
+        #: PlanRepository, to mark a confirmed cook on the week's plan.
+        self._plans = plans
+        #: chat id -> (recipe id, title, monotonic time asked): the next text
+        #: message in that chat is a note for that recipe.
+        self._awaiting_note: dict[int, tuple[str, str, float]] = {}
+        #: /note choices waiting for a tap: token -> (recipe id, title, note or None).
+        self._note_choices: dict[str, tuple[str, str, str | None]] = {}
         #: One NYT sync at a time; a second tap while one runs would race it.
         self._nyt_running = False
         #: Recipes parsed but not yet confirmed, keyed by a short token.
@@ -86,8 +106,10 @@ class MonicaBot:
         app.add_handler(CommandHandler("plan", self.cmd_plan))
         app.add_handler(CommandHandler("status", self.cmd_status))
         app.add_handler(CommandHandler("nyt", self.cmd_nyt))
+        app.add_handler(CommandHandler("note", self.cmd_note))
         app.add_handler(MessageHandler(filters.Regex(URL_PATTERN), self.on_url))
         app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
+        app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
         app.add_handler(CallbackQueryHandler(self.on_callback))
         app.add_error_handler(self.on_error)
         return app
@@ -125,7 +147,8 @@ class MonicaBot:
         self._approval_chat = update.effective_chat.id
         await update.message.reply_text(
             "Send a recipe link or a photo to add it. /plan builds next week. "
-            "/nyt pulls your NYT Cooking notes in and lists On Rotation recipes not yet imported."
+            "/nyt pulls your NYT Cooking notes in and lists On Rotation recipes not yet imported. "
+            "/note <part of a title>: <note> adds a note to a recipe."
         )
 
     async def cmd_plan(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -304,6 +327,166 @@ class MonicaBot:
             reply_markup=kb.ingestion_keyboard(token),
         )
 
+    # -- notes and cooks -------------------------------------------------
+
+    def _today(self) -> date:
+        # The household's timezone, not the server's (usually UTC, which is
+        # already tomorrow by the time dinner is over).
+        return self._runner.clock() if self._runner else date.today()
+
+    async def cmd_note(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/note <part of a title>: <note>. Without a note, asks for one."""
+        if not self._authorized(update):
+            return
+        # The raw text, not ctx.args: args are split on whitespace and would
+        # lose the note's line breaks.
+        parts = (update.message.text or "").split(maxsplit=1)
+        query, _, text = (parts[1] if len(parts) > 1 else "").partition(":")
+        if not query.strip():
+            await update.message.reply_text(NOTE_USAGE)
+            return
+
+        library = await asyncio.to_thread(self._recipes.list_recipes, only_active=False)
+        matches = cooked.match_recipes(library, query)
+        if not matches:
+            await update.message.reply_text(
+                f"No recipe title has all of: {query.strip()}. {NOTE_USAGE}"
+            )
+            return
+        if len(matches) > cooked.MAX_MATCHES:
+            sample = "\n".join(f"  \N{BULLET} {r.title}" for r in matches[:5])
+            await update.message.reply_text(
+                f"{len(matches)} recipes match {query.strip()!r} - add a word or two.\n{sample}"
+            )
+            return
+
+        note = text.strip() or None
+        group = secrets.token_hex(3)
+        choices = []
+        for i, recipe in enumerate(matches):
+            token = f"{group}{i}"
+            self._note_choices[token] = (recipe.id, recipe.title, note)
+            choices.append((token, recipe.title))
+
+        if len(matches) == 1 and note is None:
+            self._note_choices.pop(choices[0][0])
+            self._await_note(update.effective_chat.id, matches[0].id, matches[0].title)
+            await update.message.reply_text(
+                f"Send the note for {render._b(matches[0].title)}.", parse_mode=ParseMode.HTML
+            )
+            return
+        if len(matches) == 1:
+            prompt = f"Add this note to {render._b(matches[0].title)}?\n{render._i(note)}"
+        else:
+            prompt = "Which recipe?" + (f"\n{render._i(note)}" if note else "")
+        await update.message.reply_text(
+            prompt,
+            parse_mode=ParseMode.HTML,
+            reply_markup=kb.note_target_keyboard(choices, group, save=note is not None),
+        )
+
+    def _await_note(self, chat_id: int, recipe_id: str, title: str) -> None:
+        self._awaiting_note[chat_id] = (recipe_id, title, time.monotonic())
+
+    async def on_text(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """A plain message: a note, if one was just asked for."""
+        if not self._authorized(update):
+            return
+        chat = update.effective_chat.id
+        waiting = self._awaiting_note.pop(chat, None)
+        if waiting is None or time.monotonic() - waiting[2] > NOTE_WINDOW_SECONDS:
+            await update.message.reply_text(NOTE_USAGE)
+            return
+        recipe_id, title, _ = waiting
+        await self._save_note(update.message.reply_text, recipe_id, title, update.message.text or "")
+
+    async def _save_note(self, send, recipe_id: str, title: str, text: str) -> None:
+        if not text.strip():
+            await send("That note was empty - nothing saved.")
+            return
+        try:
+            saved = await asyncio.to_thread(
+                cooked.save_note, self._recipes, recipe_id, text, self._today()
+            )
+        except Exception as exc:  # report, never crash the bot
+            log.exception("saving a note on %s failed", recipe_id)
+            await send(f"Could not save the note on {title}: {exc}")
+            return
+        if saved is None:
+            await send(f"{title} is no longer in the recipe library - note not saved.")
+            return
+        await send(
+            f"Added to {render._b(title)}:\n{render._i(text.strip())}", parse_mode=ParseMode.HTML
+        )
+
+    async def send_cook_checks(self, bot) -> None:
+        """For the evening job: ask about each cook planned for today.
+
+        Nothing is sent on a leftover or flex night, or without an approved plan.
+        """
+        try:
+            cooks = await asyncio.to_thread(cooked.cooks_on, self._orchestrator, self._today())
+        except Exception as exc:
+            log.exception("reading tonight's dinner failed")
+            for chat in self._allowed:
+                await bot.send_message(chat_id=chat, text=f"Could not check tonight's dinner: {exc}")
+            return
+        for chat in self._allowed:
+            for cook in cooks:
+                await bot.send_message(
+                    chat_id=chat,
+                    text=f"Did you make {render._b(cook.title)} tonight?",
+                    parse_mode=ParseMode.HTML,
+                    reply_markup=kb.cooked_keyboard(cook.key),
+                )
+
+    async def _on_cooked(self, query, made: bool, key: str) -> None:
+        if not made:
+            await query.edit_message_text("OK - not logged.")
+            return
+        cook = await asyncio.to_thread(cooked.find_cook, self._orchestrator, key)
+        if cook is None:
+            await query.edit_message_text("That meal is no longer in an approved plan - nothing logged.")
+            return
+        # Buttons off first, so a second tap has nothing to press.
+        await query.edit_message_text(f"Logging {cook.title}...")
+        try:
+            result = await asyncio.to_thread(cooked.record_made, self._recipes, self._plans, cook)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("logging the cook of %s failed", cook.recipe_id)
+            await query.edit_message_text(f"Could not log {cook.title}: {exc}")
+            return
+
+        if result.already:
+            lines = [f"{render._b(cook.title)} was already logged for this week."]
+        else:
+            count = f" - {result.times_cooked} times now" if result.times_cooked else ""
+            lines = [f"Logged {render._b(cook.title)} as cooked{render._e(count)}."]
+        if result.week_problem:
+            lines.append(render._i(f"Not marked on the week's plan: {result.week_problem}"))
+        lines += ["", "Any notes for next time? Send them as a message."]
+        self._await_note(query.message.chat_id, cook.recipe_id, cook.title)
+        await query.edit_message_text(
+            "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb.no_notes_keyboard()
+        )
+
+    async def _on_note_target(self, query, token: str) -> None:
+        choice = self._note_choices.get(token)
+        group = token[:-1]
+        for other in [t for t in self._note_choices if t[:-1] == group]:
+            self._note_choices.pop(other)
+        if choice is None:
+            await query.edit_message_text("That choice has expired - send /note again.")
+            return
+        recipe_id, title, note = choice
+        if note is None:
+            self._await_note(query.message.chat_id, recipe_id, title)
+            await query.edit_message_text(
+                f"Send the note for {render._b(title)}.", parse_mode=ParseMode.HTML
+            )
+            return
+        await self._save_note(query.edit_message_text, recipe_id, title, note)
+
     # -- ingestion -------------------------------------------------------
 
     async def on_url(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
@@ -396,6 +579,25 @@ class MonicaBot:
 
         if action == kb.ACTION_IMPORT_ALL_NYT:
             await self._import_all_nyt(query, key)
+            return
+
+        if action in (kb.ACTION_COOKED, kb.ACTION_NOT_COOKED):
+            await self._on_cooked(query, action == kb.ACTION_COOKED, key)
+            return
+
+        if action == kb.ACTION_NOTE_TARGET:
+            await self._on_note_target(query, key)
+            return
+
+        if action == kb.ACTION_NOTE_CANCEL:
+            for token in [t for t in self._note_choices if t[:-1] == key]:
+                self._note_choices.pop(token)
+            await query.edit_message_text("Cancelled - no note saved.")
+            return
+
+        if action == kb.ACTION_NO_NOTES:
+            self._awaiting_note.pop(query.message.chat_id, None)
+            await query.edit_message_reply_markup(reply_markup=None)
             return
 
         if action == kb.ACTION_DISCARD_INGEST:

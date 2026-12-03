@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     plan_time: str = "09:00"
     #: The daily health check and approval reminder.
     check_time: str = "08:00"
+    #: On cook nights, ask whether dinner happened and for notes. Blank turns
+    #: the question off.
+    cook_check_time: str = "20:30"
     #: Every rule is about the clock on the wall at home, and an always-on
     #: machine is often set to UTC.
     timezone: str = "America/Los_Angeles"

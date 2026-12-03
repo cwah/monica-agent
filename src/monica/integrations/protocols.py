@@ -19,6 +19,7 @@ from ..models import (
     BusySlot,
     CalendarEvent,
     GroceryList,
+    HouseholdModification,
     HouseholdProfile,
     MealPlan,
     PantrySnapshot,
@@ -45,6 +46,16 @@ class RecipeRepository(Protocol):
         times_cooked is only meaningful if something maintains it. Imported from
         NYT it is a one-off snapshot of "has been cooked at least once"; this is
         what turns it into a count.
+        """
+        ...
+
+    def add_note(self, recipe_id: str, note: HouseholdModification) -> Recipe | None:
+        """Add one household note, merged with the existing ones.
+
+        Writes the notes and nothing else. `upsert_recipe` rewrites every
+        property from the copy it is given, so a note saved from a copy read
+        before a cook was logged would quietly put Times Cooked back.
+        Returns None if the recipe does not exist.
         """
         ...
 
@@ -87,6 +98,10 @@ class PlanRepository(Protocol):
         rules read plans, which is the right signal for "don't propose this
         again next week", but only a human can say a meal actually happened.
         """
+        ...
+
+    def cooked_this_week(self, week_start: date) -> list[str]:
+        """Recipe ids confirmed cooked in that week."""
         ...
 
     def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
