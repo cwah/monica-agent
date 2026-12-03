@@ -477,7 +477,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 276 tests, ~9s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 282 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -505,6 +505,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |
 | `test_nyt_import.py` | NYT recipes from the account API: exact lines, no HTML, the real rating, failures never half-imported |
+| `test_render.py` | Every message is well-formed whatever the data holds (`sheet_pan`, `*`, `<`, `&`); uncaught errors reach the chat |
 | `test_wire.py` | Building the live orchestrator, with stubs for anything unconfigured |
 
 The suite checks behaviour, not live credentials. To check those, run

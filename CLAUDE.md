@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 276 tests, ~9s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 282 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -70,7 +70,11 @@ opens a browser - a stub would plan a plausible week from the seed, and a
 sign-in prompt would wait forever. Doubt reaches the human two ways: per line
 (`GroceryLine.needs_review` with the reason in `note`) and per plan
 (`quality_check` concerns), both at the top of the approval message. Every
-failure path ends in a Telegram message; none may end only in a log.
+failure path ends in a Telegram message; none may end only in a log. The bot
+has an error handler for whatever a handler misses. Messages are Telegram
+**HTML** with every data value escaped (`telegram/render.py`): Markdown let the
+underscore in `sheet_pan` open an italic that never closed, Telegram rejected
+the message, and the chat was left waiting.
 
 **Adapters are Protocols** (`integrations/protocols.py`). The graph never
 imports `notion_client` or `googleapiclient`. `integrations/memory.py` holds

@@ -199,6 +199,6 @@ def test_attention_leads_with_concerns_and_says_why_lines_are_flagged():
         orders=[OrderWindow(index=0, place_on=WEEK, covers_start=WEEK, covers_end=WEEK, lines=[line])],
     )
     text = render_attention([Concern(code="x", message="only 3 recipes", ask="add some")], grocery)
-    assert text.startswith("*Before you approve*")
+    assert text.startswith("<b>Before you approve</b>")
     assert "only 3 recipes" in text and "add some" in text
     assert "chicken thighs - counting on 2 lb" in text
