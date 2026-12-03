@@ -2,8 +2,10 @@
 
 Four responsibilities:
 
-1. **Ingestion** - a pasted URL or an uploaded photo becomes a staged recipe the
-   user confirms before it is written to Notion.
+1. **Ingestion** - a pasted URL, a photo or a PDF becomes a staged recipe the
+   user confirms before it is written to Notion. Parsing runs off the event
+   loop: a page or an LLM call takes seconds, and the bot answers nothing
+   else meanwhile.
 2. **Planning** - /plan goes through the runner, exactly like the weekly job:
    a week already waiting is shown again, an approved one is left alone, and
    only a week with no plan is planned, after a health check.
@@ -50,6 +52,13 @@ URL_PATTERN = r"https?://\S+"
 #: How long after "Made it" the next message still counts as that recipe's
 #: note. Past it, a message typed the next day would land on last night's dish.
 NOTE_WINDOW_SECONDS = 12 * 3600
+
+#: Telegram will not hand a bot a file larger than this.
+MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
+
+NO_LLM = (
+    "Reading {what} needs the Anthropic API: MONICA_ANTHROPIC_API_KEY is not set on the server."
+)
 
 NOTE_USAGE = "To add a note: /note <part of the recipe's title>: <your note>"
 
@@ -117,6 +126,8 @@ class MonicaBot:
         self._nyt_running = False
         #: Recipes parsed but not yet confirmed, keyed by a short token.
         self._staging: dict[str, Any] = {}
+        #: The photo from a staged PDF, set as the Notion cover on Save.
+        self._covers: dict[str, tuple[bytes, str, str]] = {}
         #: Chat to notify when the graph reaches the approval node.
         self._approval_chat: int | None = None
 
@@ -128,6 +139,7 @@ class MonicaBot:
             app.add_handler(CommandHandler(name, getattr(self, method)))
         app.add_handler(MessageHandler(filters.Regex(URL_PATTERN), self.on_url))
         app.add_handler(MessageHandler(filters.PHOTO, self.on_photo))
+        app.add_handler(MessageHandler(filters.Document.ALL, self.on_document))
         app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self.on_text))
         app.add_handler(CallbackQueryHandler(self.on_callback))
         app.add_error_handler(self.on_error)
@@ -353,13 +365,7 @@ class MonicaBot:
             await reply(f"Importing recipe {recipe_id} failed: {exc}")
             return
 
-        token = result.recipe.id[:40]
-        self._staging[token] = result
-        await reply(
-            render.render_ingestion(result),
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb.ingestion_keyboard(token),
-        )
+        await self._stage(reply, result)
 
     # -- notes and cooks -------------------------------------------------
 
@@ -544,24 +550,22 @@ class MonicaBot:
         await update.message.reply_text("Reading that recipe...")
 
         try:
-            result = ingest_url(match.group(), llm=self._llm)
-        except Exception as exc:  # noqa: BLE001 - report, never crash the bot
-            await update.message.reply_text(f"Could not parse that page: {exc}")
+            result = await asyncio.to_thread(ingest_url, match.group(), llm=self._llm)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("parsing %s failed", match.group())
+            hint = (
+                " Print the page to PDF in your browser and send me the PDF."
+                if self._llm is not None else ""
+            )
+            await update.message.reply_text(f"Could not parse that page: {exc}.{hint}")
             return
-
-        token = result.recipe.id[:40]
-        self._staging[token] = result
-        await update.message.reply_text(
-            render.render_ingestion(result),
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb.ingestion_keyboard(token),
-        )
+        await self._stage(update.message.reply_text, result)
 
     async def on_photo(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         if not self._authorized(update):
             return
         if self._llm is None:
-            await update.message.reply_text("Image ingestion needs an LLM configured.")
+            await update.message.reply_text(NO_LLM.format(what="a photo"))
             return
 
         from ...ingestion.vision import ingest_image
@@ -572,20 +576,111 @@ class MonicaBot:
 
         await update.message.reply_text("Reading that photo...")
         try:
-            result = ingest_image(
-                image_bytes, llm=self._llm, title_hint=update.message.caption or None
+            result = await asyncio.to_thread(
+                ingest_image, image_bytes, llm=self._llm, title_hint=update.message.caption or None
             )
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:  # report, never crash the bot
+            log.exception("reading a photo failed")
             await update.message.reply_text(f"Could not read that image: {exc}")
+            return
+        await self._stage(update.message.reply_text, result)
+
+    async def on_document(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """A recipe PDF - typically a page printed from the browser, which keeps
+        its text, so quantities are exact characters rather than an OCR guess."""
+        if not self._authorized(update):
+            return
+        doc = update.message.document
+        name = doc.file_name or "recipe.pdf"
+        if doc.mime_type != "application/pdf" and not name.lower().endswith(".pdf"):
+            await update.message.reply_text(
+                "I can import a recipe from a PDF, a photo or a link - not from that kind of file."
+            )
+            return
+        if self._llm is None:
+            await update.message.reply_text(NO_LLM.format(what="a PDF"))
+            return
+        if doc.file_size and doc.file_size > MAX_DOWNLOAD_BYTES:
+            await update.message.reply_text(
+                f"That PDF is {doc.file_size // (1024 * 1024)} MB; Telegram only lets me fetch "
+                "files up to 20 MB. Print just the recipe pages."
+            )
+            return
+
+        await update.message.reply_text("Reading that PDF...")
+        try:
+            file = await ctx.bot.get_file(doc.file_id)
+            data = bytes(await file.download_as_bytearray())
+            prepared = await asyncio.to_thread(
+                _prepare_pdf_bytes, data, name, self._llm, update.message.caption or None
+            )
+        except Exception as exc:  # report, never crash the bot
+            log.exception("reading PDF %s failed", name)
+            await update.message.reply_text(f"Could not read that PDF: {exc}")
+            return
+        await self._stage(update.message.reply_text, prepared.result, cover=prepared.cover)
+
+    async def _stage(self, reply, result, *, cover=None) -> None:
+        """Hold a parsed recipe for Save, unless it is already in the library.
+
+        Saving over an existing recipe would rewrite every property from the
+        parsed copy - Times Cooked, your rating, anything edited in Notion - so
+        a recipe that is already there is not offered again.
+        """
+        try:
+            existing = await asyncio.to_thread(self._recipes.get_recipe, result.recipe.id)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("looking up %s failed", result.recipe.id)
+            await reply(f"Could not check whether {result.recipe.title} is already saved: {exc}")
+            return
+        if existing is not None:
+            await reply(
+                f"{existing.title} is already in your library, so nothing was imported. "
+                "Edit it in Notion, or add a note with /note."
+            )
             return
 
         token = result.recipe.id[:40]
         self._staging[token] = result
-        await update.message.reply_text(
+        if cover:
+            self._covers[token] = cover
+        else:
+            self._covers.pop(token, None)
+        await reply(
             render.render_ingestion(result),
             parse_mode=ParseMode.HTML,
             reply_markup=kb.ingestion_keyboard(token),
         )
+
+    async def _save_staged(self, query, key: str) -> None:
+        result = self._staging.pop(key, None)
+        cover = self._covers.pop(key, None)
+        if result is None:
+            await query.edit_message_text("That recipe is no longer staged.")
+            return
+        await query.edit_message_text(f"Saving {result.recipe.title}...")
+        try:
+            saved = await asyncio.to_thread(self._recipes.upsert_recipe, result.recipe)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("saving %s failed", result.recipe.id)
+            # Staged again, so Save can simply be tapped once more.
+            self._staging[key] = result
+            if cover:
+                self._covers[key] = cover
+            await query.edit_message_text(
+                f"Could not save {result.recipe.title}: {exc}",
+                reply_markup=kb.ingestion_keyboard(key),
+            )
+            return
+
+        text = render.render_saved(saved.title)
+        set_cover = getattr(self._recipes, "set_cover_from_bytes", None)
+        if (
+            cover and saved.notion_page_id and set_cover
+            and not await asyncio.to_thread(set_cover, saved.notion_page_id, *cover)
+        ):
+            text += " " + render._i("(the photo could not be set as its cover)")
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML)
 
     # -- callbacks -------------------------------------------------------
 
@@ -597,12 +692,7 @@ class MonicaBot:
         action, key = kb.decode(query.data or "")
 
         if action == kb.ACTION_CONFIRM_INGEST:
-            result = self._staging.pop(key, None)
-            if result is None:
-                await query.edit_message_text("That recipe is no longer staged.")
-                return
-            saved = self._recipes.upsert_recipe(result.recipe)
-            await query.edit_message_text(render.render_saved(saved.title), parse_mode=ParseMode.HTML)
+            await self._save_staged(query, key)
             return
 
         if action == kb.ACTION_IMPORT_NYT:
@@ -636,6 +726,7 @@ class MonicaBot:
 
         if action == kb.ACTION_DISCARD_INGEST:
             self._staging.pop(key, None)
+            self._covers.pop(key, None)
             await query.edit_message_text("Discarded.")
             return
 
@@ -731,6 +822,20 @@ class MonicaBot:
             parse_mode=ParseMode.HTML,
             reply_markup=kb.approval_keyboard(week),
         )
+
+
+def _prepare_pdf_bytes(data: bytes, name: str, llm, caption: str | None):
+    """`prepare_pdf` reads from a path, so the upload goes to a temporary file
+    that is gone again before this returns."""
+    import tempfile
+    from pathlib import Path
+
+    from ...ingestion.llm_import import prepare_pdf
+
+    with tempfile.TemporaryDirectory() as tmp:
+        pdf = Path(tmp) / (Path(name).name or "recipe.pdf")
+        pdf.write_bytes(data)
+        return prepare_pdf(pdf, llm, title_hint=caption)
 
 
 class TelegramApprover:

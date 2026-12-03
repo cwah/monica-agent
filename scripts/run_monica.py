@@ -84,6 +84,14 @@ def main() -> int:
         health=run_checks,
         clock=lambda: datetime.now(tz).date(),
     )
+    # Reads photos, PDFs and pages without recipe markup. Optional: without it
+    # those imports say what is missing, and links with markup still work.
+    llm = None
+    if settings.anthropic_api_key:
+        from monica.integrations.llm import AnthropicLLM
+
+        llm = AnthropicLLM()
+
     bot = MonicaBot(
         token=settings.telegram_bot_token,
         allowed_chat_ids=settings.telegram_allowed_chat_ids,
@@ -93,6 +101,7 @@ def main() -> int:
         nyt_collection_id=settings.nyt_collection_id,
         runner=runner,
         plans=orch.plans,
+        llm=llm,
     )
     approver._bot = bot
 

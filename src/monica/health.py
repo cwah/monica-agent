@@ -199,6 +199,28 @@ def check_nyt(cookie: str, probe_recipe_id: str | None, *, http=None) -> Check:
     return Check("nyt cooking", Status.OK, "cookie accepted")
 
 
+def check_anthropic(api_key: str, model: str, *, client=None) -> Check:
+    """WARN, never FAIL: the LLM reads photos, PDFs and pages without recipe
+    markup in the bot, but planning does not need it.
+
+    Looks up the parsing model, which costs nothing and proves both the key
+    and the model id - a retired model id fails every parse the same way a
+    bad key does.
+    """
+    fix = "set MONICA_ANTHROPIC_API_KEY in .env (console.anthropic.com -> API keys)"
+    if not api_key:
+        return Check("anthropic", Status.WARN, "no key; the bot cannot read photos or PDFs", fix)
+    try:
+        if client is None:
+            import anthropic
+
+            client = anthropic.Anthropic(api_key=api_key)
+        client.models.retrieve(model)
+    except Exception as exc:  # noqa: BLE001 - any failure is a warning with the fix
+        return Check("anthropic", Status.WARN, f"{type(exc).__name__}: {exc}", fix)
+    return Check("anthropic", Status.OK, f"key accepted; parsing with {model}")
+
+
 def check_checkpoints(path: Path) -> Check:
     """The approval wait can last hours; the checkpoint store must be writable."""
     try:
@@ -256,5 +278,6 @@ def run_checks(settings=None) -> HealthReport:
         (rid for r in loader.load_recipes() if (rid := recipe_id_from_url(r.source_url))), None
     )
     report.checks.append(check_nyt(s.nyt_cookie, probe))
+    report.checks.append(check_anthropic(s.anthropic_api_key, s.parsing_model))
     report.checks.append(check_checkpoints(Path(s.checkpoint_db)))
     return report
