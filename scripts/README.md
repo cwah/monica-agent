@@ -389,6 +389,72 @@ must fix configuration" - restarting would only repeat the alert.
 > (`order_weekdays: [6, 2]` is Sunday and Wednesday); the scheduler numbers them
 > from Sunday. `MONICA_PLAN_DAY` takes a name so the two can never be confused.
 
+**6. Install security updates automatically.** On the server, as your own
+user. Debian images on Google Cloud may already have this on; these steps
+check and turn it on if not:
+
+```bash
+sudo apt install -y unattended-upgrades apt-listchanges
+sudo dpkg-reconfigure -plow unattended-upgrades      # answer Yes
+cat /etc/apt/apt.conf.d/20auto-upgrades              # both lines should end in "1"
+sudo unattended-upgrade --dry-run --debug 2>&1 | tail -5   # runs without errors
+```
+
+Kernel updates only apply after a reboot. To let the server reboot itself when
+one needs it, edit `/etc/apt/apt.conf.d/50unattended-upgrades` with `sudo nano`
+and uncomment (remove the `//`) and set these two lines:
+
+```
+Unattended-Upgrade::Automatic-Reboot "true";
+Unattended-Upgrade::Automatic-Reboot-Time "11:00";
+```
+
+The server's clock is UTC, so 11:00 is 3-4am Pacific, well clear of the 08:00
+check and Friday's 09:00 plan. A reboot is safe: systemd starts Monica again,
+the waiting plan is on disk, and a restart on Friday or Saturday with no plan
+yet plans at once.
+
+**7. Snapshot the disk daily.** Run from Cloud Shell or your Mac. The disk is
+named after the VM. This keeps a week of daily snapshots, taken at 11:00 UTC,
+and keeps them even if the disk itself is deleted:
+
+```bash
+gcloud compute resource-policies create snapshot-schedule monica-daily \
+  --region=us-west1 --daily-schedule --start-time=11:00 \
+  --max-retention-days=7 --on-source-disk-delete=keep-auto-snapshots
+gcloud compute disks add-resource-policies monica \
+  --zone=us-west1-b --resource-policies=monica-daily
+gcloud compute disks describe monica --zone=us-west1-b --format="value(resourcePolicies)"
+```
+
+The last line should print a URL ending in `monica-daily`; the day after,
+`gcloud compute snapshots list` shows the first snapshot. Snapshots are
+incremental and the disk is mostly empty, so they should cost very little, but
+they sit outside the free tier - check current snapshot pricing.
+
+What they protect is `checkpoints.sqlite` (a plan waiting for approval and the
+run history) and the secrets; recipes, pantry and plans are in Notion already.
+To restore, make a disk from a snapshot and a VM from that disk:
+
+```bash
+gcloud compute snapshots list
+gcloud compute disks create monica-restored --zone=us-west1-b --source-snapshot=<name>
+gcloud compute instances create monica-2 --zone=us-west1-b --machine-type=e2-micro \
+  --disk=name=monica-restored,boot=yes
+```
+
+Stop the old VM first, or two Monicas plan the same Friday.
+
+**Updating Monica** after a change is pushed:
+
+```bash
+sudo -iu monica bash -c 'cd ~/home && git pull && .venv/bin/python scripts/check_health.py'
+sudo systemctl restart monica
+```
+
+If `pyproject.toml` changed, also run `uv pip install -e ".[dev]"` as `monica`
+before restarting.
+
 ---
 
 ## Tests
