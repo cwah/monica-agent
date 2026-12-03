@@ -374,9 +374,16 @@ something to fix.
 | Daily | Nothing, unless something broke - then one message naming the fix, and one more when it recovers. Not a message every morning |
 | Saturday | One reminder if next week is still unapproved; the first order is Sunday |
 | Approval | The pantry is updated. If a write fails you are told which, so you can fix it by hand |
+| Cook nights, 20:30 | "Did you make …?" - see *Confirm what you actually cooked* |
 
 It never plans over a week that is already waiting or approved, so restarts
 and a manual `/plan` cannot produce competing plans.
+
+**Commands.** Send `/help` for the list, or type `/` for Telegram's menu. Monica
+registers the menu on every start, for the allowed chats only, so a stranger
+who finds the bot sees no commands. The handlers, `/help` and the menu all come
+from `COMMANDS` in `telegram/bot.py`; add a new command there and it appears
+in all three. If the menu doesn't show up, restart Telegram: clients cache it.
 
 **1. Make the bot.** In Telegram, message **@BotFather**, send `/newbot`, and
 follow the prompts; it replies with a token. Then send your new bot any
@@ -522,7 +529,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 320 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 325 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -547,6 +554,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_quality.py` | Concerns raised before approval; an ordinary seed week raises none |
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
+| `test_bot_commands.py` | Every command has a handler and a `/help` line; the `/` menu is valid, set only for allowed chats, and a failure to set it is not fatal |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_cooked.py` | After dinner: asks only about tonight's cook in an approved plan, counts a cook once, the next message becomes its note; `/note` finds recipes by title words and saves only after a tap |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |
