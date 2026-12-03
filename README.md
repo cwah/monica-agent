@@ -68,6 +68,9 @@ human rejection can do the same with the rejected recipes excluded.
 
 ## Design decisions worth knowing
 
+How Monica is *run* - the server, the schedule, Google sign-in, Telegram -
+and the alternatives weighed for each, is in [`docs/DECISIONS.md`](docs/DECISIONS.md).
+
 **Planning is deterministic, not LLM-driven.** Recipe selection is a weighted
 score you can read in `planner.py`, and every run prints the breakdown:
 
