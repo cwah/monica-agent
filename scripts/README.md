@@ -169,6 +169,30 @@ usable API, so trips arrive as ordinary all-day events on a synced calendar;
 on other calendars do not block dinner, since a birthday or a deadline does not
 stop you cooking.
 
+**A main that is all protein gets a vegetable side.** Pork chops, an oven
+pork tenderloin or chimichurri chicken have nothing green in them; the library's
+vegetable dishes (a tomato and egg stir-fry, tofu and broccoli, the salads) can
+never be a dinner on their own. When the planner picks such a main it adds a
+side, shown under the main on the plan (`🥬 + Chinese Tomato Egg Stir-fry`),
+bought at the same scale, and checked against every dietary rule. The side is
+chosen by:
+
+- **Cuisine.** Same cuisine first. Clashing cuisines (Chinese with Mexican) are
+  never paired; "other" pairs with anything, since it means unknown.
+- **Time.** Main and side together must fit the evening's effort limit (45 min on
+  a weeknight). If nothing fits, the main goes alone. A side is a preference,
+  never a reason to drop a main.
+- **Rotation.** A side cooked recently scores lower, like a main, and each side
+  is used once a week.
+
+Both judgements come from ingredient names, not the parser's grocery categories,
+which file green beans under pantry. To make a recipe a side explicitly, tag it
+`side_dish` in Notion; to stop a main getting one, tag it `complete_meal` or
+give it a vegetable in **Serve With**. To drop a side from a plan, use **Swap a
+meal**: sides are listed with the mains, and dropping one replans with another
+side or none. `evaluate.py` reports how many mains needed one and which sides
+were used.
+
 ## Weekly use
 
 ### Measure plan quality
@@ -319,10 +343,16 @@ anything behind Cloudflare), print the recipe to PDF in your browser and send
 the PDF. A failed link says so. Telegram lets the bot fetch files up to 20 MB;
 a larger PDF is refused before downloading.
 
-**A recipe already in the library is not offered again.** Save would rewrite
-every property from the freshly parsed copy - Times Cooked, your rating,
-anything edited in Notion - so the bot says it is already there instead. Use
-`/note` to add to it.
+**A recipe already in the library is offered as Replace, not Save.** Send the
+link, PDF or photo again (same title, so the same id) and the preview opens
+with *…is already in your library* and a **Replace** button. Replace re-reads
+only what the source owns: the ingredient list, servings, total time, source
+link, author and star rating, each only where the new copy has one (a PDF of a
+linked recipe keeps its link and stars). Your title, cuisine, proteins, tags,
+hands-on time, rating, Times Cooked, notes and cover stay. Use it when an
+import came out wrong - ingredients run together, quantities missing. A plain
+Save would rewrite every property from the parsed copy, which is why it is
+never offered for a recipe already there. Use `/note` to add to one instead.
 
 **One that only looks like a saved recipe is asked about.** If the library has
 a recipe with the same source link (any title; for NYT, the same recipe number)
@@ -583,7 +613,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 359 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 388 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -609,8 +639,10 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
 | `test_bot_commands.py` | Every command has a handler and a `/help` line; the `/` menu is valid, set only for allowed chats, and a failure to set it is not fatal |
-| `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, an existing recipe never overwritten, a failed save kept staged; the Anthropic health check |
+| `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, an existing recipe offered as Replace, never Save, a failed save kept staged; the Anthropic health check |
 | `test_duplicates.py` | Near-duplicates on the real library's titles: one pair of 2,628 flagged, reworded titles find their originals, the same link matches under any title; the bot asks with *Save anyway* and never reads the full library to check |
+| `test_pairing.py` | Vegetable sides: which mains need one and which dishes are one (seasoning and pantry lines are not vegetables), same cuisine first and clashes never, fits the evening with the main, rotates, replaced when it breaks a rule, stored as `main+side` in Notion |
+| `test_replace.py` | Replace: a re-import takes only the source's fields (ingredients, servings, times, link, stars) and only where the new copy has them; title, cuisine, tags, rating, Times Cooked, notes and cover stay; Notion writes six properties and swaps the ingredient bullets |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_cooked.py` | After dinner: asks only about tonight's cook in an approved plan, counts a cook once, the next message becomes its note; `/note` finds recipes by title words and saves only after a tap |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |

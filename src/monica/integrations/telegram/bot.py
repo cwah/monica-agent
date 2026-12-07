@@ -40,7 +40,7 @@ from telegram.ext import (
 )
 
 from ... import cooked
-from ...graph.state import ApprovalDecision
+from ...graph.state import ApprovalDecision, recipe_lookup
 from ...models import GroceryList, MealPlan
 from . import keyboards as kb
 from . import render
@@ -126,6 +126,8 @@ class MonicaBot:
         self._nyt_running = False
         #: Recipes parsed but not yet confirmed, keyed by a short token.
         self._staging: dict[str, Any] = {}
+        #: Staged recipes that would replace one already in the library.
+        self._replacing: set[str] = set()
         #: The photo from a staged PDF, set as the Notion cover on Save.
         self._covers: dict[str, tuple[bytes, str, str]] = {}
         #: Chat to notify when the graph reaches the approval node.
@@ -622,13 +624,14 @@ class MonicaBot:
         await self._stage(update.message.reply_text, prepared.result, cover=prepared.cover)
 
     async def _stage(self, reply, result, *, cover=None) -> None:
-        """Hold a parsed recipe for Save, unless it is already in the library.
+        """Hold a parsed recipe for Save.
 
-        Saving over an existing recipe would rewrite every property from the
-        parsed copy - Times Cooked, your rating, anything edited in Notion - so
-        a recipe that is already there is not offered again. One that only
-        looks like a saved recipe is offered, with the match named and the
-        button reading "Save anyway".
+        One already in the library (same id) is offered as Replace instead:
+        a plain save would rewrite every property from the parsed copy - Times
+        Cooked, your rating, anything edited in Notion - so Replace writes only
+        what the source owns (`refresh_from_source`). One that only looks like
+        a saved recipe is offered, with the match named and the button reading
+        "Save anyway".
         """
         from ...ingestion.duplicates import find_similar
 
@@ -639,20 +642,24 @@ class MonicaBot:
             await reply(f"Could not check whether {result.recipe.title} is already saved: {exc}")
             return
         existing = next((r for r in library if r.id == result.recipe.id), None)
-        if existing is not None:
-            await reply(
-                f"{existing.title} is already in your library, so nothing was imported. "
-                "Edit it in Notion, or add a note with /note."
-            )
-            return
-
-        similar = find_similar(result.recipe, library)
         token = result.recipe.id[:40]
         self._staging[token] = result
         if cover:
             self._covers[token] = cover
         else:
             self._covers.pop(token, None)
+
+        if existing is not None:
+            self._replacing.add(token)
+            await reply(
+                render.render_already_saved(existing.title) + "\n\n" + render.render_ingestion(result),
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb.replace_keyboard(token),
+            )
+            return
+        self._replacing.discard(token)
+
+        similar = find_similar(result.recipe, library)
         text = render.render_ingestion(result)
         if similar:
             text = render.render_similar(similar) + "\n\n" + text
@@ -662,7 +669,42 @@ class MonicaBot:
             reply_markup=kb.ingestion_keyboard(token, similar=bool(similar)),
         )
 
+    async def _replace_staged(self, query, key: str) -> None:
+        """Refresh a saved recipe from the staged copy, keeping the household's edits.
+
+        The cover is left alone: the recipe already has one, and it may be a
+        photo of the household's own cooking.
+        """
+        result = self._staging.pop(key, None)
+        self._covers.pop(key, None)
+        self._replacing.discard(key)
+        if result is None:
+            await query.edit_message_text("That recipe is no longer staged.")
+            return
+        await query.edit_message_text(f"Updating {result.recipe.title}...")
+        try:
+            updated = await asyncio.to_thread(self._recipes.refresh_from_source, result.recipe)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("replacing %s failed", result.recipe.id)
+            self._staging[key] = result
+            self._replacing.add(key)
+            await query.edit_message_text(
+                f"Could not update {result.recipe.title}: {exc}",
+                reply_markup=kb.replace_keyboard(key),
+            )
+            return
+        if updated is None:
+            await query.edit_message_text(
+                f"{result.recipe.title} is no longer in the library. Send it again to save it as new."
+            )
+            return
+        await query.edit_message_text(render.render_replaced(updated.title), parse_mode=ParseMode.HTML)
+
     async def _save_staged(self, query, key: str) -> None:
+        if key in self._replacing:
+            # A stale Save button from before the recipe was saved: never upsert over it.
+            await self._replace_staged(query, key)
+            return
         result = self._staging.pop(key, None)
         cover = self._covers.pop(key, None)
         if result is None:
@@ -705,6 +747,10 @@ class MonicaBot:
             await self._save_staged(query, key)
             return
 
+        if action == kb.ACTION_REPLACE_INGEST:
+            await self._replace_staged(query, key)
+            return
+
         if action == kb.ACTION_IMPORT_NYT:
             # A new message, so the list keeps its buttons for the next import.
             await query.message.reply_text("Reading that recipe from your NYT account...")
@@ -737,6 +783,7 @@ class MonicaBot:
         if action == kb.ACTION_DISCARD_INGEST:
             self._staging.pop(key, None)
             self._covers.pop(key, None)
+            self._replacing.discard(key)
             await query.edit_message_text("Discarded.")
             return
 
@@ -750,7 +797,7 @@ class MonicaBot:
             values = getattr(snapshot, "values", {}) or {}
             plan: MealPlan | None = values.get("plan")
             grocery: GroceryList | None = values.get("grocery_list")
-            lookup = {r.id: r for r in values.get("candidate_recipes", [])}
+            lookup = recipe_lookup(values)
 
             if action == kb.ACTION_SHOW_PLAN and plan:
                 text = render.render_plan(plan, lookup)
@@ -768,7 +815,8 @@ class MonicaBot:
             week = date.fromisoformat(key)
             snapshot = self._orchestrator.state(week)
             plan = (getattr(snapshot, "values", {}) or {}).get("plan")
-            ids = plan.recipe_ids if plan else []
+            # Sides too: dropping one replans with another side, or none.
+            ids = plan.dish_ids if plan else []
             await query.edit_message_reply_markup(reply_markup=kb.swap_keyboard(week, ids))
 
     async def _resume(self, query, action: str, key: str) -> None:
@@ -811,7 +859,7 @@ class MonicaBot:
         grocery = state.get("grocery_list")
         if plan is None:
             return
-        lookup = {r.id: r for r in state.get("candidate_recipes", [])}
+        lookup = recipe_lookup(state)
 
         text = render.render_plan(plan, lookup)
         attention = render.render_attention(state.get("concerns", []), grocery)

@@ -46,6 +46,13 @@ class RecipeRepository(Protocol):
         """Create or update. Must preserve the Household Modifications block."""
         ...
 
+    def refresh_from_source(self, recipe: Recipe) -> Recipe | None:
+        """Re-import over a saved recipe: write only `SOURCE_FIELDS`, replacing
+        the ingredient list, and leave everything the household set alone.
+        Returns the merged recipe, or None if it is not in the library.
+        """
+        ...
+
     def record_cook(self, recipe_id: str, *, rating: int | None = None) -> Recipe | None:
         """Increment times_cooked, optionally set the household's rating.
 

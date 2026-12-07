@@ -22,6 +22,7 @@ from ...integrations.protocols import (
     RecipeRepository,
 )
 from ...models import DayLoad, Recipe, Season
+from ...pairing import is_vegetable_side
 from ...rules.availability import TRIP_LOOKAROUND_DAYS, assess_week
 from ..state import PlanningState, TraceEvent
 from .planner import has_protein
@@ -43,6 +44,21 @@ def _day_loads(state: PlanningState, slots) -> list[DayLoad]:
         )
         for i in range(7)
     ]
+
+
+def _is_side(recipe: Recipe, state: PlanningState) -> bool:
+    """Whether `recipe` can be cooked beside a main this week.
+
+    The main's bars, minus the two that only make sense for a main: a side
+    needs no protein, and `side_dish` is what it is.
+    """
+    household = state["household"]
+    if recipe.id in state.get("excluded_recipe_ids", []) or not is_vegetable_side(recipe):
+        return False
+    if not recipe.meets_quality_floor(household.min_source_stars, household.min_source_reviews):
+        return False
+    friction, _ = season_friction(recipe, Season.for_month(state["week_start"].month))
+    return friction < 1.0
 
 
 def _is_eligible(recipe: Recipe, state: PlanningState) -> tuple[bool, str]:
@@ -144,6 +160,7 @@ def build_context_node(
             ok, reason = _is_eligible(recipe, state)
             (eligible.append(recipe) if ok else rejected.update({recipe.title: reason}))
 
+        sides = [r for r in all_recipes if _is_side(r, state)]
         busy_days = [load.day.isoformat() for load in loads if load.is_busy]
 
         return {
@@ -153,11 +170,13 @@ def build_context_node(
             "busy_slots": slots,
             "day_loads": loads,
             "candidate_recipes": eligible,
+            "side_recipes": sides,
             "trace": [
                 TraceEvent(
                     node="context_retriever",
                     summary=(
-                        f"{len(eligible)}/{len(all_recipes)} recipes eligible; "
+                        f"{len(eligible)}/{len(all_recipes)} recipes eligible, "
+                        f"{len(sides)} as vegetable sides; "
                         f"{len(snapshot.items)} pantry items; {len(busy_days)} busy days; "
                         f"{len(history)} recent cooks; {availability.summary()}"
                     ),

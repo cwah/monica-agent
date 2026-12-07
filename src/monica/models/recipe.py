@@ -209,6 +209,27 @@ class Recipe(BaseModel):
                 return mod.override_servings
         return self.servings
 
+    def refreshed_from(self, source: Recipe) -> Recipe:
+        """This recipe with what the source owns re-read from `source`.
+
+        A re-import fixes what parsing got wrong - the ingredient lines, the
+        servings, the times - and must not undo what the household has set
+        since: the title, cuisine, proteins, tags, hands-on time, rating, Times
+        Cooked, notes. So only `SOURCE_FIELDS` are taken from the new parse,
+        and only where it found something: a PDF of a page saved by link has no
+        link and no star rating, and dropping the stars would put the recipe
+        under the quality floor.
+        """
+        update = {}
+        for field in SOURCE_FIELDS:
+            value = getattr(source, field)
+            if value in (None, []) or value == SourceRating():
+                continue
+            update[field] = value
+        if "source_url" not in update:
+            update.pop("source_type", None)  # a photo of a web recipe is still a web recipe
+        return self.model_copy(update=update)
+
     def resolved(self, scale: Decimal | float = 1) -> ResolvedRecipe:
         """Apply modifications in order, then scale.
 
@@ -287,3 +308,12 @@ class ResolvedRecipe(BaseModel):
     servings: int
     ingredients: list[Ingredient]
     instructions: list[str] = Field(default_factory=list)
+
+
+#: What a re-import takes from the source; everything else on a saved recipe
+#: is the household's. Instructions are not stored in Notion, but the copy in
+#: hand should still match the ingredients it came with.
+SOURCE_FIELDS = (
+    "source_type", "source_url", "author", "servings", "total_minutes",
+    "ingredients", "instructions", "source_rating",
+)

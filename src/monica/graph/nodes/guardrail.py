@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from ...models import PlanStatus, Recipe
 from ...rules import dietary
-from ..state import PlanningState, TraceEvent
+from ..state import PlanningState, TraceEvent, recipe_lookup
 
 #: Stop replanning after this many attempts and escalate to the human with the
 #: violations attached, rather than looping forever on an unsatisfiable set.
@@ -18,7 +18,7 @@ MAX_REVISIONS = 3
 
 def guardrail(state: PlanningState) -> dict:
     plan = state["plan"]
-    recipes: dict[str, Recipe] = {r.id: r for r in state.get("candidate_recipes", [])}
+    recipes: dict[str, Recipe] = recipe_lookup(state)
 
     # Cadence rules look back past this week, so history is not optional:
     # without it the coconut fortnight limit could only ever catch two

@@ -35,7 +35,7 @@ from ...models import (
     ResolvedRecipe,
     sum_quantities,
 )
-from ..state import PlanningState, TraceEvent
+from ..state import PlanningState, TraceEvent, recipe_lookup
 
 #: Categories whose contents degrade fast enough that they should ride in the
 #: order closest to the cook that needs them, rather than the earliest possible
@@ -121,15 +121,17 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
         plan = state["plan"]
         household = state["household"]
         pantry: PantrySnapshot = state.get("pantry") or PantrySnapshot(captured_at=plan.week_start)
-        lookup = recipes_by_id or {r.id: r for r in state.get("candidate_recipes", [])}
+        lookup = recipes_by_id or recipe_lookup(state)
 
         # 1. resolve -----------------------------------------------------
         resolved: list[tuple[ResolvedRecipe, date]] = []
         for session in plan.cook_sessions:
-            recipe = lookup.get(session.recipe_id)
-            if recipe is None:
-                continue
-            resolved.append((recipe.resolved(session.scale), session.day))
+            # The side is cooked with the main, at the same scale.
+            for recipe_id in (session.recipe_id, session.side_recipe_id):
+                recipe = lookup.get(recipe_id) if recipe_id else None
+                if recipe is None:
+                    continue
+                resolved.append((recipe.resolved(session.scale), session.day))
 
         # Accompaniments are part of the shop even though they are not recipe
         # ingredients - the bread that makes a salad into dinner still has to be

@@ -61,6 +61,10 @@ class CookSession(BaseModel):
     covers: list[date] = Field(default_factory=list)
     est_active_minutes: int | None = None
     notes: str = ""
+    #: A vegetable dish cooked alongside a main that is all protein (pork
+    #: chops, a roast chicken). Bought, checked against the rules and eaten
+    #: with the main, at the same scale. See `monica.pairing`.
+    side_recipe_id: str | None = None
 
     @model_validator(mode="after")
     def _cook_day_is_covered(self) -> CookSession:
@@ -114,7 +118,17 @@ class MealPlan(BaseModel):
 
     @property
     def recipe_ids(self) -> list[str]:
+        """The mains. Sides are `side_ids`; both together are `dish_ids`."""
         return [s.recipe_id for s in self.cook_sessions]
+
+    @property
+    def side_ids(self) -> list[str]:
+        return [s.side_recipe_id for s in self.cook_sessions if s.side_recipe_id]
+
+    @property
+    def dish_ids(self) -> list[str]:
+        """Every recipe cooked this week, mains then sides, each once."""
+        return list(dict.fromkeys(self.recipe_ids + self.side_ids))
 
     @property
     def blocking_violations(self) -> list[RuleViolation]:

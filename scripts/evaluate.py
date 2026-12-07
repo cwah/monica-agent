@@ -35,6 +35,7 @@ from monica.integrations.memory import (
     StaticCalendar,
 )
 from monica.models import Protein
+from monica.pairing import needs_vegetable_side
 
 WEEKS = int(next((a for a in sys.argv[1:] if a.isdigit()), 8))
 USE_NOTION = "--notion" in sys.argv
@@ -86,6 +87,8 @@ def main() -> int:
     pantry = InMemoryPantryRepository()
 
     chosen = Counter()
+    sides_used = Counter()
+    side_wanted = side_given = 0
     proteins = Counter()
     cuisines = Counter()
     advisories = Counter()
@@ -116,7 +119,13 @@ def main() -> int:
 
         pool_sizes.append(len(state["candidate_recipes"]))
         ids = plan.recipe_ids
-        week_plans.append((week, ids))
+        week_plans.append((week, ids, {s.recipe_id: s.side_recipe_id for s in plan.cook_sessions}))
+        sides_used.update(plan.side_ids)
+        for session in plan.cook_sessions:
+            main = library.get(session.recipe_id)
+            if main and needs_vegetable_side(main):
+                side_wanted += 1
+                side_given += bool(session.side_recipe_id)
         chosen.update(ids)
         for rid in ids:
             r = library.get(rid)
@@ -142,12 +151,12 @@ def main() -> int:
             exclusion_reasons[reason.split(" (")[0]] += 1
 
     # -- rotation --------------------------------------------------------
-    slots = sum(len(ids) for _, ids in week_plans)
+    slots = sum(len(ids) for _, ids, _ in week_plans)
     print("\nROTATION")
     print(f"  eligible pool      {min(pool_sizes)}-{max(pool_sizes)} of {len(library)} recipes")
     print(f"  distinct recipes   {len(chosen)} used across {slots} cook slots")
     print(f"  repetition         every recipe cooked {slots/max(1,len(chosen)):.1f}x on average")
-    never = [r.title for rid, r in library.items() if rid not in chosen]
+    never = [r.title for rid, r in library.items() if rid not in chosen and rid not in sides_used]
     print(f"  never chosen       {len(never)} of {len(library)}")
     for t in never[:8]:
         print(f"                       {t}")
@@ -158,6 +167,13 @@ def main() -> int:
     for rid, n in chosen.most_common(5):
         title = library[rid].title if rid in library else rid
         print(f"    {n:>3}x {bar(n, WEEKS)} {title}")
+
+    # -- vegetable sides -------------------------------------------------
+    print("\nVEGETABLE SIDES  (beside mains that are all protein)")
+    print(f"  mains needing one  {side_wanted} of {slots} cooks")
+    print(f"  given one          {side_given} of {side_wanted}")
+    for rid, n in sides_used.most_common():
+        print(f"    {n:>3}x {bar(n, WEEKS)} {library[rid].title if rid in library else rid}")
 
     # -- variety ---------------------------------------------------------
     print("\nVARIETY")
@@ -200,9 +216,11 @@ def main() -> int:
 
     # -- week by week ----------------------------------------------------
     print("\nWEEK BY WEEK")
-    for week, ids in week_plans:
-        titles = [library[r].title if r in library else r for r in ids]
-        print(f"  {week:%b %-d}  " + " | ".join(t[:26] for t in titles))
+    for week, ids, sides in week_plans:
+        def name(rid):
+            return library[rid].title if rid in library else rid
+        titles = [name(r)[:26] + (f" + {name(sides[r])[:14]}" if sides.get(r) else "") for r in ids]
+        print(f"  {week:%b %-d}  " + " | ".join(titles))
 
     print("\n" + "=" * 74)
     if len(chosen) <= 5:

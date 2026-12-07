@@ -17,7 +17,7 @@ from __future__ import annotations
 from datetime import timedelta
 
 from ...models import Concern
-from ..state import PlanningState, TraceEvent
+from ..state import PlanningState, TraceEvent, recipe_lookup
 
 #: Fewer eligible recipes than this many per cook means the plan was close to
 #: forced, whatever the scores say.
@@ -48,7 +48,7 @@ def expected_cooks(state: PlanningState) -> int:
 def assess(state: PlanningState) -> list[Concern]:
     plan = state["plan"]
     grocery = state.get("grocery_list")
-    candidates = {r.id: r for r in state.get("candidate_recipes", [])}
+    candidates = recipe_lookup(state)
     wanted = expected_cooks(state)
     concerns: list[Concern] = []
 
@@ -74,7 +74,7 @@ def assess(state: PlanningState) -> list[Concern]:
             )
         )
 
-    missing = [s.recipe_id for s in plan.cook_sessions if s.recipe_id not in candidates]
+    missing = [r for r in plan.dish_ids if r not in candidates]
     if missing:
         concerns.append(
             Concern(
@@ -100,7 +100,7 @@ def assess(state: PlanningState) -> list[Concern]:
         )
 
     # -- the recipes it rests on -----------------------------------------
-    for recipe_id in dict.fromkeys(plan.recipe_ids):
+    for recipe_id in plan.dish_ids:
         recipe = candidates.get(recipe_id)
         if recipe is None:
             continue

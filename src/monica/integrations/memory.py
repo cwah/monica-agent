@@ -51,6 +51,13 @@ class InMemoryRecipeRepository:
         self._recipes[recipe_id] = updated
         return updated
 
+    def refresh_from_source(self, recipe: Recipe) -> Recipe | None:
+        existing = self._recipes.get(recipe.id)
+        if existing is None:
+            return None
+        self._recipes[recipe.id] = existing.refreshed_from(recipe)
+        return self._recipes[recipe.id]
+
     def add_note(self, recipe_id: str, note) -> Recipe | None:
         from .notion.repository import _merge_modifications
 
@@ -133,10 +140,11 @@ class InMemoryPlanRepository:
     def recent_cooks(self, before: date, days: int) -> list[tuple[date, str]]:
         earliest = before - timedelta(days=days)
         return [
-            (session.day, session.recipe_id)
+            (session.day, recipe_id)
             for plan in self.plans
             for session in plan.cook_sessions
-            if earliest <= session.day < before
+            for recipe_id in (session.recipe_id, session.side_recipe_id)
+            if recipe_id and earliest <= session.day < before
         ]
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList:

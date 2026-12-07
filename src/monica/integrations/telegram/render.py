@@ -29,6 +29,7 @@ def _i(value) -> str:
 
 def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
     lines = [_b(f"Week of {plan.week_start:%b %-d}"), ""]
+    sides = {s.id: s.side_recipe_id for s in plan.cook_sessions if s.side_recipe_id}
     for meal in plan.meals:
         title = recipes[meal.recipe_id].title if meal.recipe_id in recipes else meal.note
         marker = {"cook": "\N{FIRE}", "leftover": "\N{CLOCKWISE OPEN CIRCLE ARROW}", "flex": "\N{FORK AND KNIFE}"}[
@@ -38,6 +39,10 @@ def render_plan(plan: MealPlan, recipes: dict[str, Recipe]) -> str:
         recipe = recipes.get(meal.recipe_id) if meal.recipe_id else None
         if recipe and recipe.serve_with:
             suffix = "  " + _i(f"(with {', '.join(recipe.serve_with)})")
+        side_id = sides.get(meal.cook_session_id or "")
+        if side_id:
+            side = recipes[side_id].title if side_id in recipes else side_id
+            suffix += f"\n      \N{LEAFY GREEN} {_i('+ ' + side)}"
         lines.append(f"{marker} {meal.day:%a %-d} - {_e(title or '-')}{suffix}")
 
     if plan.rationale:
@@ -140,6 +145,19 @@ def render_similar(similar) -> str:
     lines += [f"\N{WARNING SIGN} {_e(s.title)} ({_e(s.reason)})" for s in similar]
     lines.append(_i("Save anyway only if this is a different dish."))
     return "\n".join(lines)
+
+
+def render_already_saved(title: str) -> str:
+    """Leads a preview of a recipe the library already has under this name."""
+    return "\n".join([
+        _b(f"{title} is already in your library."),
+        _i("Replace updates its ingredients, servings, times and source from this copy. "
+           "Your title, cuisine, tags, rating, Times Cooked, hands-on time and notes stay."),
+    ])
+
+
+def render_replaced(title: str) -> str:
+    return f"Updated {_b(title)} from the new copy."
 
 
 def render_saved(title: str) -> str:

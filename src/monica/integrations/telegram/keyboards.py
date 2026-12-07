@@ -20,6 +20,8 @@ ACTION_SHOW_LIST = "list"
 ACTION_SWAP = "swap"
 ACTION_CONFIRM_INGEST = "ing+"
 ACTION_DISCARD_INGEST = "ing-"
+#: Re-import over a recipe already in the library; see `refresh_from_source`.
+ACTION_REPLACE_INGEST = "ing~"
 ACTION_IMPORT_NYT = "nyt+"
 #: Key "ask" asks for confirmation, "go" imports, "no" cancels.
 ACTION_IMPORT_ALL_NYT = "nyt*"
@@ -82,6 +84,18 @@ def ingestion_keyboard(staging_key: str, *, similar: bool = False) -> InlineKeyb
         [
             [
                 InlineKeyboardButton(save, callback_data=encode(ACTION_CONFIRM_INGEST, staging_key)),
+                InlineKeyboardButton("Discard", callback_data=encode(ACTION_DISCARD_INGEST, staging_key)),
+            ]
+        ]
+    )
+
+
+def replace_keyboard(staging_key: str) -> InlineKeyboardMarkup:
+    """For a recipe already in the library: refresh it from this copy, or not."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Replace", callback_data=encode(ACTION_REPLACE_INGEST, staging_key)),
                 InlineKeyboardButton("Discard", callback_data=encode(ACTION_DISCARD_INGEST, staging_key)),
             ]
         ]

@@ -40,6 +40,19 @@ def _matches(rule: DietaryRule, recipe: Recipe) -> list[str]:
     return hits
 
 
+def _dishes(plan: MealPlan, recipes: dict[str, Recipe]) -> Iterator[tuple[date, Recipe]]:
+    """(cook day, recipe) for every dish cooked - each main and its side.
+
+    The rules about what may be eaten apply to the side exactly as to the
+    main: a "no shellfish" household does not want shrimp in the salad.
+    """
+    for session in plan.cook_sessions:
+        for recipe_id in (session.recipe_id, session.side_recipe_id):
+            recipe = recipes.get(recipe_id) if recipe_id else None
+            if recipe is not None:
+                yield session.day, recipe
+
+
 def check_exclusions(
     plan: MealPlan, recipes: dict[str, Recipe], household: HouseholdProfile
 ) -> Iterator[RuleViolation]:
@@ -47,18 +60,14 @@ def check_exclusions(
     for rule in household.dietary_rules:
         if rule.kind is not RuleKind.EXCLUDE:
             continue
-        for session in plan.cook_sessions:
-            recipe = recipes.get(session.recipe_id)
-            if recipe is None:
-                continue
-
+        for day, recipe in _dishes(plan, recipes):
             if rule.proteins and set(rule.proteins).intersection(recipe.proteins):
                 yield RuleViolation(
                     rule_id=rule.id,
                     severity=rule.severity,
                     message=f"{recipe.title} uses excluded protein",
                     recipe_id=recipe.id,
-                    day=session.day,
+                    day=day,
                     suggestion=rule.rationale,
                 )
                 continue
@@ -71,7 +80,7 @@ def check_exclusions(
                     severity=Severity.SOFT if rule.allows_substitution else rule.severity,
                     message=f"{recipe.title} contains {', '.join(hits[:3])}",
                     recipe_id=recipe.id,
-                    day=session.day,
+                    day=day,
                     suggestion=(
                         f"substitute with {substitutes}"
                         if rule.allows_substitution
@@ -105,10 +114,9 @@ def check_cadence(
                 if past and _matches(rule, past):
                     occurrences.append((when, recipe_id))
 
-        for session in plan.cook_sessions:
-            recipe = recipes_by_id.get(session.recipe_id)
-            if recipe and _matches(rule, recipe):
-                occurrences.append((session.day, recipe.id))
+        for day, recipe in _dishes(plan, recipes_by_id):
+            if _matches(rule, recipe):
+                occurrences.append((day, recipe.id))
 
         if len(occurrences) > rule.max_occurrences:
             offending = occurrences[rule.max_occurrences :]
@@ -238,14 +246,19 @@ def check_effort_fits_the_day(
         recipe = recipes.get(session.recipe_id)
         if recipe is None:
             continue
+        # A side is cooked the same evening, so its time counts too. The
+        # planner only pairs one that fits; this catches anything that slips.
+        side = recipes.get(session.side_recipe_id) if session.side_recipe_id else None
+        minutes = recipe.effort_minutes + (side.effort_minutes if side else 0)
         limit = household.effort_limit_for(session.day)
-        if recipe.effort_minutes > limit:
+        if minutes > limit:
             kind = "weekend" if session.day.weekday() in (5, 6) else "weeknight"
+            what = f"{recipe.title} with {side.title}" if side else recipe.title
             yield RuleViolation(
                 rule_id="effort_fits_the_day",
                 severity=Severity.HARD,
                 message=(
-                    f"{recipe.title} needs {recipe.effort_minutes} min on "
+                    f"{what} needs {minutes} min on "
                     f"{session.day:%A}, over the {kind} limit of {limit}"
                 ),
                 recipe_id=recipe.id,

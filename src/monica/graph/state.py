@@ -69,6 +69,9 @@ class PlanningState(TypedDict, total=False):
     #: and whether the week is worth planning at all.
     availability: WeekAvailability
     candidate_recipes: list[Recipe]
+    #: Vegetable dishes that can be cooked beside a protein-only main. Not
+    #: mains themselves - most have no protein. See `monica.pairing`.
+    side_recipes: list[Recipe]
     #: (cook_date, recipe_id) from previous weeks. Drives the recency
     #: penalty and gives cadence rules a window wider than this week.
     cook_history: list[tuple[date, str]]
@@ -95,6 +98,14 @@ class PlanningState(TypedDict, total=False):
     # -- observability ---------------------------------------------------
     trace: Annotated[list[TraceEvent], _append]
     errors: Annotated[list[str], _append]
+
+
+def recipe_lookup(state) -> dict[str, Recipe]:
+    """Every recipe the plan can refer to, mains and sides, by id."""
+    return {
+        r.id: r
+        for r in [*state.get("candidate_recipes", []), *state.get("side_recipes", [])]
+    }
 
 
 def initial_state(week_start: date, household: HouseholdProfile) -> PlanningState:

@@ -15,6 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, timedelta
 
+from .graph.state import recipe_lookup
 from .models import HouseholdModification, MealKind
 
 
@@ -50,7 +51,7 @@ def cooks_on(orchestrator, day: date) -> list[Cook]:
     plan = values.get("plan")
     if plan is None or values.get("status") != "approved":
         return []
-    titles = {r.id: r.title for r in values.get("candidate_recipes", [])}
+    titles = {r.id: r.title for r in recipe_lookup(values).values()}
     meals = [
         m for m in plan.meals
         if m.day == day and m.kind is MealKind.COOK and m.recipe_id

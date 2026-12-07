@@ -23,6 +23,7 @@ from ...ingredients import infer_proteins, season_friction
 from ...integrations.protocols import LLMPort
 from ...models import (
     CookSession,
+    Cuisine,
     DayLoad,
     HouseholdProfile,
     MealPlan,
@@ -32,6 +33,7 @@ from ...models import (
     ReheatQuality,
     Season,
 )
+from ...pairing import cuisines_go_together, needs_vegetable_side
 from ..state import PlanningState, TraceEvent
 
 
@@ -79,6 +81,10 @@ W_CUISINE_REPEAT = -1.5
 W_USER_RATING = 1.0
 W_RECENTLY_COOKED = -2.0
 W_COMPLETE_MEAL = 1.5
+#: Choosing a vegetable side for a protein-only main. Same cuisine first - a
+#: tomato and egg stir-fry beside steamed fish, not a tamarind salad.
+W_SIDE_SAME_CUISINE = 3.0
+W_SIDE_PREFERRED_CUISINE = 1.0
 #: Cooked within the last few weeks. Without this the planner proposes the same
 #: week forever whenever the eligible pool is small - which it usually is.
 W_COOKED_RECENTLY = -7.0
@@ -173,6 +179,62 @@ def _score(
         card.terms["cooked_recently"] = penalty
 
     return card
+
+
+def _score_side(
+    side: Recipe,
+    main: Recipe,
+    day: date,
+    household: HouseholdProfile,
+    history: list[tuple[date, str]],
+) -> ScoreCard:
+    card = ScoreCard(recipe_id=side.id, day=day)
+    if side.cuisine is main.cuisine and side.cuisine is not Cuisine.OTHER:
+        card.terms["same_cuisine"] = W_SIDE_SAME_CUISINE
+    elif side.cuisine in household.preferred_cuisines:
+        card.terms["preferred_cuisine"] = W_SIDE_PREFERRED_CUISINE
+    friction, _ = season_friction(side, Season.for_month(day.month))
+    if friction:
+        card.terms["out_of_season"] = W_SEASON_FRICTION * friction
+    # Cooked with the main, so it is eaten on the leftover nights too.
+    if side.reheat_quality is ReheatQuality.POOR:
+        card.terms["reheats_poorly"] = W_REHEAT_POOR
+    if side.user_rating is not None:
+        card.terms["user_rating"] = W_USER_RATING * (side.user_rating - 3)
+    penalty = _recency_penalty(side, day, history)
+    if penalty:
+        card.terms["cooked_recently"] = penalty
+    return card
+
+
+def _choose_side(
+    main: Recipe,
+    day: date,
+    sides: list[Recipe],
+    household: HouseholdProfile,
+    taken: set[str],
+    history: list[tuple[date, str]],
+) -> tuple[Recipe | None, str]:
+    """The vegetable dish to cook beside `main`, and a line for the trace.
+
+    Only for a main that is all protein, and only a side that fits the
+    evening's effort limit with the main - two dishes on a weeknight is the
+    cost, so it must still be a weeknight's cooking. Nothing that fits means
+    the main is planned alone; the side is a preference, never a gate.
+    """
+    if not needs_vegetable_side(main):
+        return None, ""
+    budget = household.effort_limit_for(day) - main.effort_minutes
+    pool = [
+        s for s in sides
+        if s.id not in taken and s.id != main.id and s.effort_minutes <= budget
+        and cuisines_go_together(main.cuisine, s.cuisine)
+    ]
+    if not pool:
+        return None, f"   no vegetable side goes with {main.title} in the {budget} min left"
+    cards = [_score_side(s, main, day, household, history) for s in pool]
+    best = min(range(len(pool)), key=lambda i: _rank(cards[i], pool[i]))
+    return pool[best], f"   + side {pool[best].title}: {cards[best].explain()}"
 
 
 class _ServeWith:
@@ -301,6 +363,7 @@ def build_planner_node(llm: LLMPort | None = None):
         loads: list[DayLoad] = state.get("day_loads", [])
         excluded = set(state.get("excluded_recipe_ids", []))
         candidates = [r for r in candidates if r.id not in excluded]
+        sides: list[Recipe] = [r for r in state.get("side_recipes", []) if r.id not in excluded]
         history: list = list(state.get("cook_history", []))
 
         availability = state.get("availability")
@@ -318,7 +381,8 @@ def build_planner_node(llm: LLMPort | None = None):
 
         for day in cook_days:
             load = load_by_day.get(day, DayLoad(day=day))
-            pool = [r for r in candidates if r.id not in {c.id for c in chosen}]
+            taken = {c.id for c in chosen} | {s.side_recipe_id for s in sessions if s.side_recipe_id}
+            pool = [r for r in candidates if r.id not in taken]
             if not pool:
                 break
 
@@ -334,17 +398,24 @@ def build_planner_node(llm: LLMPort | None = None):
             if free is not None:
                 covers = [d for d in covers if d in free]
 
+            side, side_line = _choose_side(
+                best_recipe, day, sides, household, taken | {best_recipe.id}, history
+            )
             sessions.append(
                 CookSession(
                     day=day,
                     recipe_id=best_recipe.id,
                     scale=household.default_batch_scale,
                     covers=covers,
-                    est_active_minutes=best_recipe.effort_minutes,
+                    est_active_minutes=best_recipe.effort_minutes
+                    + (side.effort_minutes if side else 0),
+                    side_recipe_id=side.id if side else None,
                 )
             )
             chosen.append(best_recipe)
             scorecards.append(f"{day.isoformat()} -> {best_recipe.title}: {best_card.explain()}")
+            if side_line:
+                scorecards.append(side_line)
 
         plan = MealPlan(
             week_start=state["week_start"],

@@ -51,6 +51,11 @@ def resolve_data_source(client, database_id: str) -> str:
     return sources[0]["id"]
 
 
+#: The Notion properties a re-import may write: `Recipe.SOURCE_FIELDS` as stored.
+_SOURCE_PROPERTIES = frozenset({
+    "Source URL", "Author", "Servings", "Total Minutes", "Source Stars", "Source Reviews",
+})
+
 class _DataSourceBacked:
     """Resolves database id -> data source id once, lazily."""
 
@@ -223,6 +228,50 @@ class NotionRecipeRepository(_DataSourceBacked):
             ),
         )
         return recipe.model_copy(update={"notion_page_id": page["id"]})
+
+    def refresh_from_source(self, recipe: Recipe) -> Recipe | None:
+        """Write only what the source owns, and swap the ingredient bullets.
+
+        `upsert_recipe` on an existing page updates properties and notes but
+        never the ingredient blocks, so a re-import through it would keep the
+        very lines it was meant to fix - and would overwrite every property
+        the household edited.
+
+        New bullets are appended before the old ones are deleted, so a failure
+        part-way leaves the list twice rather than not at all; the notes
+        callout is then re-added so it sits below the ingredients again.
+        """
+        existing = self.get_recipe(recipe.id)
+        if existing is None or not existing.notion_page_id:
+            return None
+        merged = existing.refreshed_from(recipe)
+        page_id = existing.notion_page_id
+        properties = mappers.RecipeMapper.to_properties(merged)
+        self._client.pages.update(
+            page_id=page_id,
+            properties={k: v for k, v in properties.items() if k in _SOURCE_PROPERTIES},
+        )
+
+        old = [b["id"] for b in self._top_level_blocks(page_id) if b.get("type") == "bulleted_list_item"]
+        bullets = mappers.ingredients_to_blocks(merged)
+        for start in range(0, len(bullets), 100):  # Notion appends at most 100 at a time
+            self._client.blocks.children.append(block_id=page_id, children=bullets[start:start + 100])
+        for block_id in old:
+            self._client.blocks.delete(block_id=block_id)
+        self._replace_modifications_callout(page_id, merged)
+        return merged
+
+    def _top_level_blocks(self, page_id: str) -> list[dict]:
+        blocks, cursor = [], None
+        while True:
+            kwargs = {"block_id": page_id, "page_size": 100}
+            if cursor:
+                kwargs["start_cursor"] = cursor
+            response = self._client.blocks.children.list(**kwargs)
+            blocks.extend(response.get("results", []))
+            if not response.get("has_more"):
+                return blocks
+            cursor = response.get("next_cursor")
 
     def set_cover_from_bytes(self, page_id: str, data: bytes, filename: str, media_type: str) -> bool:
         """Upload an image and make it the page cover.
@@ -458,8 +507,17 @@ class NotionPlanRepository:
             "Revision": {"number": plan.revision},
             "Rationale": {"rich_text": mappers.rich_text(plan.rationale[:2000])},
             # Denormalised so history can be read back without parsing page
-            # blocks - the planner needs it on every run.
-            "Recipe Ids": {"rich_text": mappers.rich_text(",".join(plan.recipe_ids))},
+            # blocks - the planner needs it on every run. One entry per cook,
+            # "main+side" when there is a side: lined up with Cook Days by
+            # position, and slugs never contain "+".
+            "Recipe Ids": {
+                "rich_text": mappers.rich_text(
+                    ",".join(
+                        s.recipe_id + (f"+{s.side_recipe_id}" if s.side_recipe_id else "")
+                        for s in plan.cook_sessions
+                    )
+                )
+            },
             "Cook Days": {
                 "rich_text": mappers.rich_text(
                     ",".join(s.day.isoformat() for s in plan.cook_sessions)
@@ -553,13 +611,15 @@ class NotionPlanRepository:
             props = page.get("properties", {})
             ids = [i for i in mappers.read_rich_text(props.get("Recipe Ids")).split(",") if i]
             days_raw = [d for d in mappers.read_rich_text(props.get("Cook Days")).split(",") if d]
-            for i, recipe_id in enumerate(ids):
+            for i, entry in enumerate(ids):
                 try:
                     when = date.fromisoformat(days_raw[i]) if i < len(days_raw) else None
                 except ValueError:
                     when = None
                 if when and earliest <= when < before:
-                    out.append((when, recipe_id))
+                    # "main+side": the side was cooked that day too, and its
+                    # recency matters as much as the main's.
+                    out += [(when, recipe_id) for recipe_id in entry.split("+") if recipe_id]
         return out
 
     def save_grocery_list(self, grocery: GroceryList) -> GroceryList:

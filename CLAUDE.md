@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 359 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 388 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -82,6 +82,15 @@ in-memory implementations; every test drives the real graph over those, so the
 suite is offline and fast. `wire.py` builds a live Orchestrator and substitutes
 stubs for whatever is unconfigured, reporting which half is real.
 
+**Vegetable sides** (`pairing.py`) pair a protein-only main (pork chops)
+with a vegetable dish from the library, chosen in the planner after the main.
+`side_recipes` in the state is the side pool, kept apart from
+`candidate_recipes` because most sides have no protein and are not mains. Use
+`recipe_lookup(state)` for anything that resolves a recipe id from a plan, or
+a side silently vanishes from the shopping list, the rules or the message.
+Notion stores a side as `main+side` inside **Recipe Ids**, aligned with Cook
+Days.
+
 **Eligibility vs scoring.** `graph/nodes/context.py` filters the candidate set
 and records a reason per rejection; everything else is a scoring preference in
 the planner. Getting this boundary wrong is the recurring bug in this codebase —
@@ -106,8 +115,10 @@ advisories carried to the human.
   `/note` and after-dinner prompt) goes through `add_note`, which writes only
   the callout: `upsert_recipe` rewrites every property from the copy it is
   given, and would put back a Times Cooked logged a moment earlier. For the
-  same reason the bot will not stage a recipe already in the library: Save
-  would overwrite the human's edits with a freshly parsed copy.
+  same reason a recipe already in the library is never offered Save, only
+  Replace, which calls `refresh_from_source`: it writes `SOURCE_FIELDS` only
+  (`Recipe.refreshed_from`) and swaps the ingredient bullets, which
+  `upsert_recipe` on an existing page never touches.
 - **Count and mass are never interconverted.** `models/quantity.py` refuses to
   add cloves to heads and the line is split and flagged `needs_review` rather
   than guessing a conversion.

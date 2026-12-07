@@ -173,7 +173,7 @@ def _result(recipe_id="new-dish", title="New Dish"):
     return IngestionResult(recipe=recipe, method="test", needs_review=False, warnings=[])
 
 
-def test_a_recipe_already_in_the_library_is_not_offered_again(monkeypatch):
+def test_a_recipe_already_in_the_library_is_never_offered_save(monkeypatch):
     existing = loader.load_recipes()[0].model_copy(update={"times_cooked": 7})
     repo = CoveringRepo([existing])
     monkeypatch.setattr(web, "ingest_url", lambda url, llm=None: _result(existing.id, existing.title))
@@ -181,8 +181,8 @@ def test_a_recipe_already_in_the_library_is_not_offered_again(monkeypatch):
     update, ctx, sent, kwargs = _update(text="https://example.com/recipe")
     asyncio.run(bot.on_url(update, ctx))
     assert "already in your library" in sent[-1]
-    assert "reply_markup" not in kwargs[-1]
-    assert bot._staging == {}
+    labels = [b.text for row in kwargs[-1]["reply_markup"].inline_keyboard for b in row]
+    assert labels == ["Replace", "Discard"]        # see tests/test_replace.py
     assert repo.get_recipe(existing.id).times_cooked == 7
 
 
