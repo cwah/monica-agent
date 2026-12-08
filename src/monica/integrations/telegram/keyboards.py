@@ -42,6 +42,8 @@ ACTION_NOTE_TARGET = "nt+"
 ACTION_NOTE_CANCEL = "nt-"
 #: Declines the note the after-dinner prompt asked for.
 ACTION_NO_NOTES = "nt0"
+#: The next photo is of this cooked dish, for the gallery; the key is a token.
+ACTION_DISH_PHOTO = "dp+"
 
 
 def encode(action: str, key: str) -> str:
@@ -104,18 +106,33 @@ def edits_keyboard(token: str) -> InlineKeyboardMarkup:
     )
 
 
-def ingestion_keyboard(staging_key: str, *, similar: bool = False) -> InlineKeyboardMarkup:
-    """`similar`: the library has a recipe that looks like this one, so saving
-    is a decision to keep both - the button says so."""
+def ingestion_keyboard(staging_key: str, *, similar=()) -> InlineKeyboardMarkup:
+    """`similar`: titles of library recipes that look like this one. Saving is
+    then a decision to keep both - the button says so - and each match gets a
+    Replace, for when this is a re-import whose title came out differently."""
     save = "Save anyway" if similar else "Save"
-    return InlineKeyboardMarkup(
+    rows = [
         [
-            [
-                InlineKeyboardButton(save, callback_data=encode(ACTION_CONFIRM_INGEST, staging_key)),
-                InlineKeyboardButton("Discard", callback_data=encode(ACTION_DISCARD_INGEST, staging_key)),
-            ]
+            InlineKeyboardButton(save, callback_data=encode(ACTION_CONFIRM_INGEST, staging_key)),
+            InlineKeyboardButton("Discard", callback_data=encode(ACTION_DISCARD_INGEST, staging_key)),
         ]
-    )
+    ]
+    rows += [
+        [InlineKeyboardButton(f"Replace {title[:40]}",
+                              callback_data=encode(ACTION_REPLACE_INGEST, f"{staging_key}.{i}"))]
+        for i, title in enumerate(similar)
+    ]
+    return InlineKeyboardMarkup(rows)
+
+
+def dish_photo_keyboard(choices: list[tuple[str, str]], *, label: str | None = None) -> InlineKeyboardMarkup:
+    """`choices` is (token, title): one button per recipe the next photo could
+    be for. `label` overrides the text of a single button."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton(label if label and len(choices) == 1 else title[:60],
+                              callback_data=encode(ACTION_DISH_PHOTO, token))]
+        for token, title in choices
+    ])
 
 
 def replace_keyboard(staging_key: str) -> InlineKeyboardMarkup:

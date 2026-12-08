@@ -30,6 +30,10 @@ class CoveringRepo(InMemoryRecipeRepository):
         saved = super().upsert_recipe(recipe)
         return saved.model_copy(update={"notion_page_id": f"page-{recipe.id}"})
 
+    def refresh_from_source(self, recipe):
+        updated = super().refresh_from_source(recipe)
+        return updated and updated.model_copy(update={"notion_page_id": f"page-{recipe.id}"})
+
     def set_cover_from_bytes(self, page_id, data, filename, media_type):
         self.covers.append((page_id, len(data), media_type))
         return self._cover_ok

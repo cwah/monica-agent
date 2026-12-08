@@ -119,6 +119,9 @@ class RecipeSummary(BaseModel):
     id: str
     title: str
     source_url: str | None = None
+    #: Whether the page has a gallery cover - the dish photo reminder only
+    #: asks about recipes that have none.
+    has_cover: bool = False
 
 
 class Recipe(BaseModel):

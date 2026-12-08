@@ -39,6 +39,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `MONICA_PLAN_DAY` / `_PLAN_TIME` | weekly plan; default `friday` / `09:00`. A day **name** - see below |
 | `MONICA_CHECK_TIME` | daily health check and approval reminder; default `08:00` |
 | `MONICA_COOK_CHECK_TIME` | on cook nights, "did you make it?" and a note; default `20:30`, blank turns it off |
+| `MONICA_DISH_PHOTO_TIME` | on cook nights, a reminder to photograph a dish with no gallery photo; default `17:30`, blank turns it off |
 | `MONICA_TIMEZONE` | default `America/Los_Angeles`; set it, servers are often UTC |
 
 Put secrets in without them passing through a shell argument, where they land in
@@ -297,6 +298,18 @@ twice counts once. Then it asks for notes: the next message you send (within
 nights are not asked about, and neither is an unapproved plan. If the plan
 can't be read, you get a message saying so.
 
+**Photos of the cooked dish go in the gallery.** At `MONICA_DISH_PHOTO_TIME`
+(17:30 by default) on a cook night, if tonight's recipe has no cover photo in
+Notion, the bot asks you to snap one before you eat. The next photo you send
+(within 6 hours) becomes that recipe's cover - it is not read as a recipe. The
+after-dinner check asks again if there is still none. After saving any import
+the bot offers **Add a photo of the dish** (or **Use my own photo of the
+dish** when the site supplied one), and **`/photo <part of a title>`** sets one
+for any recipe. A photo meant as a recipe import that lands as a dish photo by
+mistake: send it again. Recipes read from a photo of a cookbook page keep that
+page under **Original recipe** in the page body - never as the cover - and a
+Replace from a new photo swaps it.
+
 **`/note <part of a title>: <note>`** adds a note to any recipe, e.g.
 `/note pepper beef: half the sugar`. The words can come in any order; one
 match asks you to confirm with **Save**, several give a button each, and with
@@ -361,7 +374,10 @@ a recipe with the same source link (any title; for NYT, the same recipe number)
 or a very similar name ("Chicken & Broccoli" next to "Chicken and Broccoli",
 "Easy Dan Dan Noodles" next to "Dan Dan Noodles"), the preview opens with
 *Already in your library?* naming the match, and the button reads **Save
-anyway**. Discard if it is the same dish. Different dishes that share an
+anyway**. Discard if it is the same dish. If it is a fresh copy of that dish -
+a re-import whose title came out differently, common with photos - tap
+**Replace <its title>** instead: it updates that recipe exactly as Replace
+does above, and no second copy is made. Different dishes that share an
 ingredient ("Pesto Salmon" and "Pesto-Roasted Salmon With Tomatoes and White
 Beans") are not flagged. The thresholds live in `ingestion/duplicates.py`,
 tuned on this library's titles, which `tests/test_duplicates.py` keeps. Import
@@ -673,7 +689,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 457 tests, ~20s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 472 tests, ~20s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -702,7 +718,8 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, a photo kept on its page under Original recipe, an existing recipe offered as Replace, never Save, a failed save kept staged; the Anthropic health check |
 | `test_duplicates.py` | Near-duplicates on the real library's titles: one pair of 2,628 flagged, reworded titles find their originals, the same link matches under any title; the bot asks with *Save anyway* and never reads the full library to check |
 | `test_pairing.py` | Vegetable sides: which mains need one and which dishes are one (seasoning and pantry lines are not vegetables), same cuisine first and clashes never, fits the evening with the main, rotates, replaced when it breaks a rule, stored as `main+side` in Notion |
-| `test_replace.py` | Replace: a re-import takes only the source's fields (ingredients, servings, times, link, stars) and only where the new copy has them; title, cuisine, tags, rating, Times Cooked, notes and cover stay; Notion writes six properties and swaps the ingredient bullets |
+| `test_replace.py` | Replace: a re-import takes only the source's fields (ingredients, servings, times, link, stars) and only where the new copy has them; title, cuisine, tags, rating, Times Cooked, notes and cover stay; Notion writes six properties and swaps the ingredient bullets; Replace from the near-duplicate warning when the title read differently; a new original photo swaps the old one |
+| `test_dish_photos.py` | Dish photos: the cook-night reminder only for a recipe with no cover, the next photo (within the window) as the cover and only the next, the after-dinner ask, `/photo`, the offer after Save; Notion cover upload and `has_cover` in the index |
 | `test_bot_changes.py` | Swaps and list edits from Telegram: by day, by title, Monica picks; buttons say the day; edits read back and applied only on Apply; a question when unsure; no Swap in an empty week |
 | `test_swap_and_edits.py` | Through the graph: a swap changes one cook only and comes back for approval; swaps never end the run; edits survive a swap; ambiguous names match nothing |
 | `test_reuse_scoring.py` | Fewer things to buy, perishables shared across the week, staples ignored, proteins rotated across weeks |

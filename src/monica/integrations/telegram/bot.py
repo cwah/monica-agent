@@ -57,6 +57,10 @@ URL_PATTERN = r"https?://\S+"
 #: How long after "Made it" the next message still counts as that recipe's
 #: note. Past it, a message typed the next day would land on last night's dish.
 NOTE_WINDOW_SECONDS = 12 * 3600
+#: How long after asking for a dish photo the next photo is taken as one. The
+#: reminder goes out before dinner; a photo the next morning is a new import.
+DISH_PHOTO_WINDOW_SECONDS = 6 * 3600
+PHOTO_USAGE = "Send /photo and part of the recipe's name, then the photo: /photo mapo tofu"
 
 #: Telegram will not hand a bot a file larger than this.
 MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024
@@ -122,6 +126,7 @@ COMMANDS = (
     ("plan", "cmd_plan", "Plan next week, or show the plan waiting for approval"),
     ("swap", "cmd_swap", "Swap one meal: /swap, /swap tuesday, /swap tuesday for <title words>"),
     ("note", "cmd_note", "Add a note to a recipe: /note <title words>: <note>"),
+    ("photo", "cmd_photo", "Set a recipe's gallery photo: /photo <title words>, then send it"),
     ("nyt", "cmd_nyt", "Pull in NYT Cooking notes and list recipes not yet imported"),
     ("status", "cmd_status", "Whether a planning run is in progress"),
     ("help", "cmd_help", "List these commands"),
@@ -136,6 +141,7 @@ def help_text() -> str:
         "Send a recipe link, a photo or a PDF to import a recipe.",
         'While a plan waits for approval, message changes to the list: "add 2 lemons", "we have rice".',
         "On cook nights Monica asks after dinner whether you made it, and takes a note.",
+        "A dish with no gallery photo gets a reminder before dinner to snap one.",
     ]
     return "\n".join(lines)
 
@@ -187,6 +193,13 @@ class MonicaBot:
         self._covers: dict[str, tuple[bytes, str, str]] = {}
         #: The photo a staged recipe was read from, kept on its Notion page.
         self._originals: dict[str, tuple[bytes, str, str]] = {}
+        #: Library recipes the near-duplicate check named for a staged one:
+        #: (id, title), in the order of their Replace buttons.
+        self._similar: dict[str, list[tuple[str, str]]] = {}
+        #: Chat -> (recipe id, title, when): the next photo is of this dish.
+        self._awaiting_dish: dict[int, tuple[str, str, float]] = {}
+        #: Button token -> (recipe id, title) for "Add a photo of the dish".
+        self._dish_choices: dict[str, tuple[str, str]] = {}
         #: Chat to notify when the graph reaches the approval node.
         self._approval_chat: int | None = None
         #: List edits read back and waiting for Apply: token -> (week, edits).
@@ -732,6 +745,9 @@ class MonicaBot:
             lines.append(render._i(f"Not marked on the week's plan: {result.week_problem}"))
         lines += ["", "Any notes for next time? Send them as a message."]
         self._await_note(query.message.chat_id, cook.recipe_id, cook.title)
+        if await self._without_photo([cook]):
+            lines.append("Took a photo? Send it and it goes in the gallery.")
+            self._await_dish_photo(query.message.chat_id, cook.recipe_id, cook.title)
         await query.edit_message_text(
             "\n".join(lines), parse_mode=ParseMode.HTML, reply_markup=kb.no_notes_keyboard()
         )
@@ -788,17 +804,28 @@ class MonicaBot:
         await self._stage(update.message.reply_text, result)
 
     async def on_photo(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """A photo: of tonight's dinner when one was just asked for, else a
+        recipe to import."""
         if not self._authorized(update):
             return
-        if self._llm is None:
+        chat = update.effective_chat.id
+        waiting = self._awaiting_dish.pop(chat, None)
+        if waiting is not None and time.monotonic() - waiting[2] > DISH_PHOTO_WINDOW_SECONDS:
+            waiting = None
+        if waiting is None and self._llm is None:
             await update.message.reply_text(NO_LLM.format(what="a photo"))
             return
-
-        from ...ingestion.vision import ingest_image
 
         photo = update.message.photo[-1]  # highest resolution
         file = await ctx.bot.get_file(photo.file_id)
         image_bytes = bytes(await file.download_as_bytearray())
+
+        if waiting is not None:
+            recipe_id, title, _ = waiting
+            await self._save_dish_photo(update.message.reply_text, chat, recipe_id, title, image_bytes)
+            return
+
+        from ...ingestion.vision import ingest_image
 
         await update.message.reply_text("Reading that photo...")
         try:
@@ -888,40 +915,65 @@ class MonicaBot:
         self._replacing.discard(token)
 
         similar = find_similar(result.recipe, library)
+        self._similar[token] = [(s.id, s.title) for s in similar]
         text = render.render_ingestion(result)
         if similar:
             text = render.render_similar(similar) + "\n\n" + text
-        await reply(
-            text,
-            parse_mode=ParseMode.HTML,
-            reply_markup=kb.ingestion_keyboard(token, similar=bool(similar)),
-        )
+        await reply(text, parse_mode=ParseMode.HTML, reply_markup=self._staged_keyboard(token))
+
+    def _staged_keyboard(self, token: str):
+        if token in self._replacing:
+            return kb.replace_keyboard(token)
+        return kb.ingestion_keyboard(token, similar=[title for _, title in self._similar.get(token, [])])
+
+    def _unstage(self, token: str):
+        """Forget a staged recipe. Returns what was held, for putting back."""
+        held = (self._staging.pop(token, None), self._covers.pop(token, None),
+                self._originals.pop(token, None), self._similar.pop(token, None),
+                token in self._replacing)
+        self._replacing.discard(token)
+        return held
+
+    def _restage(self, token: str, held) -> None:
+        result, cover, original, similar, replacing = held
+        self._staging[token] = result
+        for store, value in ((self._covers, cover), (self._originals, original), (self._similar, similar)):
+            if value:
+                store[token] = value
+        if replacing:
+            self._replacing.add(token)
 
     async def _replace_staged(self, query, key: str) -> None:
         """Refresh a saved recipe from the staged copy, keeping the household's edits.
 
-        The cover is left alone: the recipe already has one, and it may be a
-        photo of the household's own cooking.
+        `key` is the staging token, or "token.N" to replace the Nth recipe the
+        near-duplicate check named - a re-import whose title came out
+        differently, so its id does not match. The cover is left alone: the
+        recipe already has one, and it may be the household's own photo.
         """
-        result = self._staging.pop(key, None)
-        self._covers.pop(key, None)
-        original = self._originals.pop(key, None)
-        self._replacing.discard(key)
+        token, _, index = key.partition(".")
+        held = self._unstage(token)
+        result, _, original, similar, _ = held
         if result is None:
             await query.edit_message_text("That recipe is no longer staged.")
             return
-        await query.edit_message_text(f"Updating {result.recipe.title}...")
+        recipe = result.recipe
+        if index:
+            try:
+                target_id, _ = (similar or [])[int(index)]
+            except (ValueError, IndexError):
+                await query.edit_message_text("That choice has expired - send the recipe again.")
+                return
+            recipe = recipe.model_copy(update={"id": target_id})
+        await query.edit_message_text(f"Updating {recipe.title}...")
         try:
-            updated = await asyncio.to_thread(self._recipes.refresh_from_source, result.recipe)
+            updated = await asyncio.to_thread(self._recipes.refresh_from_source, recipe)
         except Exception as exc:  # report, never crash the bot
-            log.exception("replacing %s failed", result.recipe.id)
-            self._staging[key] = result
-            self._replacing.add(key)
-            if original:
-                self._originals[key] = original
+            log.exception("replacing %s failed", recipe.id)
+            self._restage(token, held)
             await query.edit_message_text(
-                f"Could not update {result.recipe.title}: {exc}",
-                reply_markup=kb.replace_keyboard(key),
+                f"Could not update {recipe.title}: {exc}",
+                reply_markup=self._staged_keyboard(token),
             )
             return
         if updated is None:
@@ -949,9 +1001,8 @@ class MonicaBot:
             # A stale Save button from before the recipe was saved: never upsert over it.
             await self._replace_staged(query, key)
             return
-        result = self._staging.pop(key, None)
-        cover = self._covers.pop(key, None)
-        original = self._originals.pop(key, None)
+        held = self._unstage(key)
+        result, cover, original, _, _ = held
         if result is None:
             await query.edit_message_text("That recipe is no longer staged.")
             return
@@ -961,14 +1012,10 @@ class MonicaBot:
         except Exception as exc:  # report, never crash the bot
             log.exception("saving %s failed", result.recipe.id)
             # Staged again, so Save can simply be tapped once more.
-            self._staging[key] = result
-            if cover:
-                self._covers[key] = cover
-            if original:
-                self._originals[key] = original
+            self._restage(key, held)
             await query.edit_message_text(
                 f"Could not save {result.recipe.title}: {exc}",
-                reply_markup=kb.ingestion_keyboard(key),
+                reply_markup=self._staged_keyboard(key),
             )
             return
 
@@ -980,7 +1027,122 @@ class MonicaBot:
         ):
             text += " " + render._i("(the photo could not be set as its cover)")
         text += await self._attach_original(saved.notion_page_id, original)
-        await query.edit_message_text(text, parse_mode=ParseMode.HTML)
+        # Only a site's photo of the dish counts as one; a page of print does not.
+        has_photo = bool(cover or saved.cover_image_url)
+        token = self._offer_dish_photo(saved.id, saved.title)
+        await query.edit_message_text(
+            text, parse_mode=ParseMode.HTML,
+            reply_markup=kb.dish_photo_keyboard(
+                [(token, saved.title)],
+                label="Use my own photo of the dish" if has_photo else "Add a photo of the dish",
+            ),
+        )
+
+    # -- photos of the cooked dish ---------------------------------------
+
+    def _offer_dish_photo(self, recipe_id: str, title: str) -> str:
+        """A token for a button that asks for a photo of this dish."""
+        token = secrets.token_hex(4)
+        self._dish_choices[token] = (recipe_id, title)
+        return token
+
+    def _await_dish_photo(self, chat_id: int, recipe_id: str, title: str) -> None:
+        self._awaiting_dish[chat_id] = (recipe_id, title, time.monotonic())
+
+    async def _on_dish_photo_choice(self, query, token: str) -> None:
+        choice = self._dish_choices.pop(token, None)
+        if choice is None:
+            await query.edit_message_text("That has expired - send /photo with the recipe's name.")
+            return
+        recipe_id, title = choice
+        self._await_dish_photo(query.message.chat_id, recipe_id, title)
+        await query.message.reply_text(
+            f"Send a photo of {render._b(title)} and it becomes its picture in the gallery.",
+            parse_mode=ParseMode.HTML,
+        )
+
+    async def _save_dish_photo(self, reply, chat: int, recipe_id: str, title: str, data: bytes) -> None:
+        setter = getattr(self._recipes, "set_dish_photo", None)
+        if setter is None:
+            await reply("Dish photos need the Notion library; nothing was saved.")
+            return
+        try:
+            ok = await asyncio.to_thread(setter, recipe_id, data, "dish.jpg", "image/jpeg")
+        except Exception as exc:  # report, never crash the bot
+            log.exception("setting the dish photo of %s failed", recipe_id)
+            ok, problem = False, str(exc)
+        else:
+            problem = "Notion did not take the upload"
+        if ok is None:
+            await reply(f"{title} is no longer in the recipe library - photo not saved.")
+        elif ok:
+            await reply(
+                f"\N{CAMERA} That is now the gallery photo for {render._b(title)}.\n"
+                + render._i("Meant to import a recipe from that photo? Send it again."),
+                parse_mode=ParseMode.HTML,
+            )
+        else:
+            await reply(f"Could not set the photo for {title}: {problem}. Send it again to retry.")
+            self._await_dish_photo(chat, recipe_id, title)
+
+    async def cmd_photo(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        """/photo <title words>: the next photo becomes that recipe's gallery picture."""
+        if not self._authorized(update):
+            return
+        parts = (update.message.text or "").split(maxsplit=1)
+        query = parts[1].strip() if len(parts) > 1 else ""
+        if not query:
+            await update.message.reply_text(PHOTO_USAGE)
+            return
+        library = await asyncio.to_thread(self._recipes.recipe_index)
+        matches = cooked.match_recipes(library, query)
+        if not matches:
+            await update.message.reply_text(f"No recipe title has all of: {query}. {PHOTO_USAGE}")
+            return
+        if len(matches) > cooked.MAX_MATCHES:
+            await update.message.reply_text(f"{len(matches)} recipes match {query!r} - add a word or two.")
+            return
+        if len(matches) == 1:
+            self._await_dish_photo(update.effective_chat.id, matches[0].id, matches[0].title)
+            await update.message.reply_text(
+                f"Send a photo of {render._b(matches[0].title)}.", parse_mode=ParseMode.HTML
+            )
+            return
+        choices = [(self._offer_dish_photo(r.id, r.title), r.title) for r in matches]
+        await update.message.reply_text("Which recipe is the photo for?",
+                                        reply_markup=kb.dish_photo_keyboard(choices))
+
+    async def _without_photo(self, cooks) -> list:
+        """The cooks whose recipe has no gallery picture yet."""
+        try:
+            library = await asyncio.to_thread(self._recipes.recipe_index)
+        except Exception:
+            log.exception("reading the recipe index for dish photos failed")
+            return []
+        pictured = {r.id for r in library if r.has_cover}
+        return [c for c in cooks if c.recipe_id not in pictured]
+
+    async def send_dish_photo_reminders(self, bot) -> None:
+        """For the late-afternoon job: on a cook night, ask for a photo of a
+        dish that has none in the gallery yet - before dinner, while it still
+        looks like something."""
+        try:
+            cooks = await asyncio.to_thread(cooked.cooks_on, self._orchestrator, self._today())
+        except Exception:
+            log.exception("reading tonight's dinner for the photo reminder failed")
+            return
+        missing = await self._without_photo(cooks)
+        if not missing:
+            return
+        cook = missing[0]  # one photo a night is plenty
+        for chat in self._allowed:
+            self._await_dish_photo(chat, cook.recipe_id, cook.title)
+            await bot.send_message(
+                chat_id=chat,
+                text=(f"\N{CAMERA} {render._b(cook.title)} has no photo in the gallery yet. "
+                      "Snap one before you eat and send it here."),
+                parse_mode=ParseMode.HTML,
+            )
 
     # -- callbacks -------------------------------------------------------
 
@@ -993,6 +1155,10 @@ class MonicaBot:
 
         if action == kb.ACTION_CONFIRM_INGEST:
             await self._save_staged(query, key)
+            return
+
+        if action == kb.ACTION_DISH_PHOTO:
+            await self._on_dish_photo_choice(query, key)
             return
 
         if action == kb.ACTION_REPLACE_INGEST:
@@ -1029,10 +1195,7 @@ class MonicaBot:
             return
 
         if action == kb.ACTION_DISCARD_INGEST:
-            self._staging.pop(key, None)
-            self._covers.pop(key, None)
-            self._originals.pop(key, None)
-            self._replacing.discard(key)
+            self._unstage(key)
             await query.edit_message_text("Discarded.")
             return
 

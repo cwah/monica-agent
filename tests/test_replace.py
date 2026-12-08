@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from decimal import Decimal
+from types import SimpleNamespace
 
 from monica.ingestion import web
 from monica.ingestion.web import IngestionResult
@@ -170,3 +171,68 @@ def test_notion_refresh_of_a_missing_recipe_writes_nothing():
     repo.get_recipe = lambda rid: None
     assert repo.refresh_from_source(_parsed()) is None
     assert client.blocks_by_page == {}
+
+
+# -- Replace from the near-duplicate warning -------------------------------
+
+
+def test_a_reimport_whose_title_reads_differently_can_replace_the_match(monkeypatch):
+    repo = CoveringRepo([_saved()])
+    reread = _parsed(id="takeout-chicken-and-broccoli", title="Chinese Takeout Chicken & Broccoli")
+    monkeypatch.setattr(web, "ingest_url", lambda url, llm=None: IngestionResult(
+        recipe=reread, method="test", needs_review=False, warnings=[]))
+    bot = _bot(repo)
+    update, ctx, sent, kwargs = _update(text=URL)
+    asyncio.run(bot.on_url(update, ctx))
+
+    assert "Already in your library?" in sent[-1]       # same source link, different id
+    rows = kwargs[-1]["reply_markup"].inline_keyboard
+    assert [b.text for b in rows[0]] == ["Save anyway", "Discard"]
+    replace = rows[1][0]
+    assert replace.text == "Replace Takeout Chicken (ours)"
+
+    edits, _ = _tap(bot, replace.callback_data)
+    assert [r.id for r in repo.list_recipes()] == ["takeout-chicken"]   # no second copy
+    _kept(repo.get_recipe("takeout-chicken"))
+    assert repo.get_recipe("takeout-chicken").ingredients[0].raw_text == "4 cups broccoli florets"
+    assert "Updated" in edits[-1]
+    assert bot._staging == {} and bot._similar == {}
+
+
+def test_a_failed_replace_of_a_match_keeps_every_button(monkeypatch):
+    class Flaky(CoveringRepo):
+        fail = True
+
+        def refresh_from_source(self, recipe):
+            if self.fail:
+                self.fail = False
+                raise TimeoutError("notion timed out")
+            return super().refresh_from_source(recipe)
+
+    repo = Flaky([_saved()])
+    monkeypatch.setattr(web, "ingest_url", lambda url, llm=None: IngestionResult(
+        recipe=_parsed(id="other-id"), method="test", needs_review=False, warnings=[]))
+    bot = _bot(repo)
+    update, ctx, _, kwargs = _update(text=URL)
+    asyncio.run(bot.on_url(update, ctx))
+    replace = kwargs[-1]["reply_markup"].inline_keyboard[1][0].callback_data
+
+    edits, markups = _tap(bot, replace)
+    assert "notion timed out" in edits[-1]
+    assert len(markups[-1].inline_keyboard) == 2       # Save anyway / Discard, and Replace
+    edits, _ = _tap(bot, replace)
+    assert "Updated" in edits[-1]
+
+
+def test_replace_from_a_photo_swaps_the_original_photo(monkeypatch):
+    from monica.ingestion import vision
+
+    repo = CoveringRepo([_saved()])
+    monkeypatch.setattr(vision, "ingest_image", lambda *a, **k: IngestionResult(
+        recipe=_parsed(), method="vision", needs_review=True, warnings=[]))
+    bot = _bot(repo)
+    update, ctx, _, kwargs = _update(photo=[SimpleNamespace(file_id="p")], file_bytes=b"page")
+    bot._llm = object()
+    asyncio.run(bot.on_photo(update, ctx))
+    _tap(bot, kwargs[-1]["reply_markup"].inline_keyboard[0][0].callback_data)
+    assert repo.originals == [("page-takeout-chicken", b"page", "image/jpeg")]

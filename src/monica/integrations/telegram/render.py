@@ -174,7 +174,8 @@ def render_similar(similar) -> str:
     """Leads a preview when the library already has something like it."""
     lines = [_b("Already in your library?")]
     lines += [f"\N{WARNING SIGN} {_e(s.title)} ({_e(s.reason)})" for s in similar]
-    lines.append(_i("Save anyway only if this is a different dish."))
+    lines.append(_i("Save anyway only if this is a different dish. If it is a fresh copy of "
+                    "one of these, Replace updates that one instead."))
     return "\n".join(lines)
 
 

@@ -119,6 +119,9 @@ def main() -> int:
     async def cook_check(ctx) -> None:
         await bot.send_cook_checks(ctx.bot)
 
+    async def dish_photo(ctx) -> None:
+        await bot.send_dish_photo_reminders(ctx.bot)
+
     app = bot.build()
     jobs = app.job_queue
     jobs.run_daily(
@@ -131,6 +134,10 @@ def main() -> int:
     if settings.cook_check_time.strip():
         jobs.run_daily(
             cook_check, time=clock_time(settings.cook_check_time, tz), name="cook-check"
+        )
+    if settings.dish_photo_time.strip():
+        jobs.run_daily(
+            dish_photo, time=clock_time(settings.dish_photo_time, tz), name="dish-photo"
         )
 
     today = datetime.now(tz).date()

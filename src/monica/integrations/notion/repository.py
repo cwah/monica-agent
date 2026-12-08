@@ -145,6 +145,7 @@ class NotionRecipeRepository(_DataSourceBacked):
                     id=mappers.read_rich_text(props.get("Slug")) or page["id"],
                     title=mappers.read_rich_text(props.get("Name")) or "Untitled",
                     source_url=mappers.read_url(props.get("Source URL")),
+                    has_cover=bool(page.get("cover")),
                 ))
             if not response.get("has_more"):
                 return summaries
@@ -304,6 +305,7 @@ class NotionRecipeRepository(_DataSourceBacked):
         page makes a poor gallery tile.
         """
         try:
+            old = self._original_blocks(page_id)
             upload_id = self._upload(data, filename, media_type)
             self._client.blocks.children.append(block_id=page_id, children=[
                 {"object": "block", "type": "heading_2",
@@ -311,10 +313,49 @@ class NotionRecipeRepository(_DataSourceBacked):
                 {"object": "block", "type": "image",
                  "image": {"type": "file_upload", "file_upload": {"id": upload_id}}},
             ])
-            return True
         except Exception:
             log.exception("could not attach the original photo to %s", page_id)
             return False
+        # A Replace from a new photo swaps the old one out - after the new one
+        # is in, so a failure leaves two photos rather than none.
+        for block_id in old:
+            try:
+                self._client.blocks.delete(block_id=block_id)
+            except Exception:
+                log.exception("could not remove the old original photo %s", block_id)
+        return True
+
+    def _original_blocks(self, page_id: str) -> list[str]:
+        """The ids of each Original recipe heading and the image under it."""
+        found, previous_was_heading = [], False
+        for block in self._top_level_blocks(page_id):
+            kind = block.get("type")
+            if kind == "heading_2":
+                text = "".join(t.get("plain_text", "") for t in block["heading_2"].get("rich_text", []))
+                previous_was_heading = text.strip() == ORIGINAL_HEADING
+                if previous_was_heading:
+                    found.append(block["id"])
+                continue
+            if previous_was_heading and kind == "image":
+                found.append(block["id"])
+            previous_was_heading = False
+        return found
+
+    def set_dish_photo(self, recipe_id: str, data: bytes, filename: str, media_type: str) -> bool | None:
+        """Make the household's photo of the cooked dish the gallery cover.
+
+        Returns None if the recipe is not in the library. One query for the
+        page, no block reads.
+        """
+        response = self._client.data_sources.query(
+            data_source_id=self._ds,
+            filter={"property": "Slug", "rich_text": {"equals": recipe_id}},
+            page_size=1,
+        )
+        results = response.get("results", [])
+        if not results:
+            return None
+        return self.set_cover_from_bytes(results[0]["id"], data, filename, media_type)
 
     def _upload(self, data: bytes, filename: str, media_type: str) -> str:
         """Notion's three-step upload, first two steps: create, send. Returns the id."""

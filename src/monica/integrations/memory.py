@@ -25,6 +25,14 @@ from ..seed import loader
 class InMemoryRecipeRepository:
     def __init__(self, recipes: list[Recipe] | None = None) -> None:
         self._recipes = {r.id: r for r in (recipes if recipes is not None else loader.load_recipes())}
+        #: Dish photos set as covers: recipe id -> image bytes.
+        self.dish_photos: dict[str, bytes] = {}
+
+    def set_dish_photo(self, recipe_id: str, data: bytes, filename: str, media_type: str) -> bool | None:
+        if recipe_id not in self._recipes:
+            return None
+        self.dish_photos[recipe_id] = bytes(data)
+        return True
 
     def list_recipes(self, *, only_active: bool = True) -> list[Recipe]:
         return list(self._recipes.values())
@@ -36,7 +44,8 @@ class InMemoryRecipeRepository:
         from ..models import RecipeSummary
 
         return [
-            RecipeSummary(id=r.id, title=r.title, source_url=str(r.source_url) if r.source_url else None)
+            RecipeSummary(id=r.id, title=r.title, source_url=str(r.source_url) if r.source_url else None,
+                          has_cover=bool(r.cover_image_url) or r.id in self.dish_photos)
             for r in self._recipes.values()
         ]
 
