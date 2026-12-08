@@ -350,7 +350,7 @@ Notion until you tap Save.
 |---|---|---|
 | An NYT Cooking link | Your account's API, as `/nyt` does: exact lines, the cover photo, your notes | `MONICA_NYT_COOKIE` |
 | Any other recipe link | The page's recipe markup; the LLM only if there is none | the LLM for pages without markup |
-| A PDF | The same as `import_pdfs.py`: the source URL from the printed header, the text layer, the dish photo as cover. The caption, if any, is a title hint | the LLM |
+| A PDF | The same as `import_pdfs.py`: the source URL from the printed header, the text layer, and a cover. The cover is the page's own preview image (`og:image`, or the full-size recipe-card photo when the PDF only carries a `/wprm_print/` link), read once from the site **only if its robots.txt allows Monica and Anthropic's agents** - The Woks of Life does not, so its PDFs keep the photo embedded in the PDF. The caption, if any, is a title hint | the LLM |
 | A photo | The LLM reads the image; the caption is a title hint. Flagged for review - quantities read off an image are the likeliest to be wrong. On Save (or Replace) the photo itself goes on the recipe's Notion page under **Original recipe**: Notion keeps ingredients but not the method, and a cookbook page has no link to go back to. It is not made the cover | the LLM |
 
 **For sites that refuse automated fetching** (The Woks of Life, RecipeTin Eats,
@@ -689,7 +689,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 472 tests, ~20s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 482 tests, ~20s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -720,6 +720,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_pairing.py` | Vegetable sides: which mains need one and which dishes are one (seasoning and pantry lines are not vegetables), same cuisine first and clashes never, fits the evening with the main, rotates, replaced when it breaks a rule, stored as `main+side` in Notion |
 | `test_replace.py` | Replace: a re-import takes only the source's fields (ingredients, servings, times, link, stars) and only where the new copy has them; title, cuisine, tags, rating, Times Cooked, notes and cover stay; Notion writes six properties and swaps the ingredient bullets; Replace from the near-duplicate warning when the title read differently; a new original photo swaps the old one |
 | `test_dish_photos.py` | Dish photos: the cook-night reminder only for a recipe with no cover, the next photo (within the window) as the cover and only the next, the after-dinner ask, `/photo`, the offer after Save; Notion cover upload and `has_cover` in the index |
+| `test_preview.py` | A PDF's cover from its page: robots.txt read first and honoured for Monica and Anthropic's tokens (The Woks of Life's real rules refuse), unreadable robots means no fetch, NYT never fetched, og:image or the full-size WordPress recipe-card photo (checked before use), the PDF's own photo as fallback |
 | `test_bot_changes.py` | Swaps and list edits from Telegram: by day, by title, Monica picks; buttons say the day; edits read back and applied only on Apply; a question when unsure; no Swap in an empty week |
 | `test_swap_and_edits.py` | Through the graph: a swap changes one cook only and comes back for approval; swaps never end the run; edits survive a swap; ambiguous names match nothing |
 | `test_reuse_scoring.py` | Fewer things to buy, perishables shared across the week, staples ignored, proteins rotated across weeks |

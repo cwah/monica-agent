@@ -14,20 +14,18 @@ Two passes, neither of which costs an LLM call:
    the user's own account API, never the page (see CLAUDE.md) - NYT imports now
    arrive with a cover, so this only matters for older ones.
 
-Sites that refuse automated requests simply get skipped and reported - several
-recipe sites return 403 to anything that is not a browser, and Monica does not
-work around that.
+Sites that refuse automated requests, or ask in robots.txt not to be fetched by
+Monica or Anthropic's agents, simply get skipped and reported - Monica does not
+work around either (`ingestion/preview.py`).
 """
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-import httpx
 from notion_client import Client
 
 from monica.config import settings
@@ -37,39 +35,16 @@ from monica.integrations.notion.repository import NotionRecipeRepository
 DRY = "--dry-run" in sys.argv
 FORCE = "--force" in sys.argv
 
-OG_IMAGE = re.compile(
-    r'<meta[^>]+(?:property|name)=["\'](?:og:image|twitter:image)["\'][^>]+content=["\']([^"\']+)',
-    re.IGNORECASE,
-)
-OG_IMAGE_REVERSED = re.compile(
-    r'<meta[^>]+content=["\']([^"\']+)["\'][^>]*(?:property|name)=["\'](?:og:image|twitter:image)',
-    re.IGNORECASE,
-)
-
-
 def fetch_preview_image(url: str) -> tuple[str | None, str]:
-    """(image url, note). A site that refuses us is a note, not an error."""
+    """(image url, note). A site that refuses us, or asks not to be fetched in
+    robots.txt, is a note, not an error."""
     from monica.ingestion.nyt import recipe_id_from_url
+    from monica.ingestion.preview import preview_image
 
     nyt_id = recipe_id_from_url(url) if "cooking.nytimes.com" in url else None
     if nyt_id:
         return _nyt_cover(nyt_id)
-    headers = {
-        "User-Agent": "Monica/0.1 (personal meal planner)",
-        "Referer": "https://" + httpx.URL(url).host + "/",
-        "Accept": "text/html",
-    }
-    try:
-        response = httpx.get(url, headers=headers, timeout=20, follow_redirects=True)
-    except httpx.HTTPError as exc:
-        return None, f"request failed: {type(exc).__name__}"
-    if response.status_code != 200:
-        return None, f"HTTP {response.status_code}"
-    for pattern in (OG_IMAGE, OG_IMAGE_REVERSED):
-        match = pattern.search(response.text)
-        if match:
-            return match.group(1), "ok"
-    return None, "no preview image on the page"
+    return preview_image(url)
 
 
 def _nyt_cover(recipe_id: str) -> tuple[str | None, str]:

@@ -16,6 +16,7 @@ from typing import Literal
 from ..config import settings
 from ..ingredients import infer_cuisine, infer_proteins
 from ..models import Cuisine, Protein, Recipe, SourceRating
+from . import preview
 from .pdf import extract_cover_image, extract_rating, extract_source_url, ingest_pdf
 from .web import IngestionResult
 
@@ -28,8 +29,11 @@ class PreparedPdf:
 
     result: IngestionResult
     source_url: str | None
-    #: (data, filename, media type), for the Notion cover.
+    #: (data, filename, media type), for the Notion cover - only when the
+    #: page's own preview image could not be used (`recipe.cover_image_url`).
     cover: tuple[bytes, str, str] | None
+    #: Why the page's preview image was not used, if it was not.
+    cover_note: str = ""
 
 
 def prepare_pdf(pdf: Path, llm, *, title_hint: str | None = None) -> PreparedPdf:
@@ -62,7 +66,13 @@ def prepare_pdf(pdf: Path, llm, *, title_hint: str | None = None) -> PreparedPdf
                 stars=Decimal(str(stars)), review_count=count, checked_on=date.today()
             )
         })
-    return PreparedPdf(replace(result, recipe=recipe), url, extract_cover_image(pdf))
+    # The page's own preview image is the better cover: full size, the shot
+    # the site chose. The PDF's embedded photo is the fallback.
+    image_url, note = preview.preview_image(url)
+    if image_url:
+        recipe = recipe.model_copy(update={"cover_image_url": image_url})
+        return PreparedPdf(replace(result, recipe=recipe), url, None)
+    return PreparedPdf(replace(result, recipe=recipe), url, extract_cover_image(pdf), note)
 
 
 @dataclass
@@ -124,12 +134,15 @@ def import_pdf_folder(
         saved = repo.upsert_recipe(recipe)
         cover_set = False
         image = prepared.cover
-        if image and saved.notion_page_id:
+        if recipe.cover_image_url:
+            print(f"      cover from the page: {recipe.cover_image_url}")
+            cover_set = True
+        elif image and saved.notion_page_id:
             data, name, media = image
             cover_set = repo.set_cover_from_bytes(saved.notion_page_id, data, name, media)
             print(f"      cover {'set' if cover_set else 'FAILED'} ({len(data)//1024}KB)")
-        elif not image:
-            print("      no usable photo in the PDF")
+        else:
+            print(f"      no usable photo in the PDF (page image: {prepared.cover_note})")
         results.append(ImportResult(pdf, "imported", saved, cover_set))
 
     return results

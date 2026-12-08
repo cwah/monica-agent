@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 472 tests, ~20s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 482 tests, ~20s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -201,6 +201,11 @@ advisories carried to the human.
   account API above, never its pages. For the rest, the PDF route exists for
   exactly this: a page printed from the user's own browser keeps its text
   layer, so quantities are exact characters rather than an OCR guess.
+  The one page read a PDF import makes - the article, for its preview image as
+  the gallery cover (`ingestion/preview.py`) - checks robots.txt first and
+  honours rules for Anthropic's tokens (`anthropic-ai`, `Claude-Web`,
+  `ClaudeBot`) as well as Monica's own: a refusal falls back to the PDF's
+  embedded photo. The test suite blocks that fetch in `tests/conftest.py`.
 
 ## Working in this repo
 
