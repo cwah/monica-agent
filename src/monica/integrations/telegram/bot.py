@@ -185,6 +185,8 @@ class MonicaBot:
         self._replacing: set[str] = set()
         #: The photo from a staged PDF, set as the Notion cover on Save.
         self._covers: dict[str, tuple[bytes, str, str]] = {}
+        #: The photo a staged recipe was read from, kept on its Notion page.
+        self._originals: dict[str, tuple[bytes, str, str]] = {}
         #: Chat to notify when the graph reaches the approval node.
         self._approval_chat: int | None = None
         #: List edits read back and waiting for Apply: token -> (week, edits).
@@ -807,7 +809,8 @@ class MonicaBot:
             log.exception("reading a photo failed")
             await update.message.reply_text(f"Could not read that image: {exc}")
             return
-        await self._stage(update.message.reply_text, result)
+        await self._stage(update.message.reply_text, result,
+                          original=(image_bytes, "recipe-photo.jpg", "image/jpeg"))
 
     async def on_document(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
         """A recipe PDF - typically a page printed from the browser, which keeps
@@ -844,7 +847,7 @@ class MonicaBot:
             return
         await self._stage(update.message.reply_text, prepared.result, cover=prepared.cover)
 
-    async def _stage(self, reply, result, *, cover=None) -> None:
+    async def _stage(self, reply, result, *, cover=None, original=None) -> None:
         """Hold a parsed recipe for Save.
 
         One already in the library (same id) is offered as Replace instead:
@@ -869,6 +872,10 @@ class MonicaBot:
             self._covers[token] = cover
         else:
             self._covers.pop(token, None)
+        if original:
+            self._originals[token] = original
+        else:
+            self._originals.pop(token, None)
 
         if existing is not None:
             self._replacing.add(token)
@@ -898,6 +905,7 @@ class MonicaBot:
         """
         result = self._staging.pop(key, None)
         self._covers.pop(key, None)
+        original = self._originals.pop(key, None)
         self._replacing.discard(key)
         if result is None:
             await query.edit_message_text("That recipe is no longer staged.")
@@ -909,6 +917,8 @@ class MonicaBot:
             log.exception("replacing %s failed", result.recipe.id)
             self._staging[key] = result
             self._replacing.add(key)
+            if original:
+                self._originals[key] = original
             await query.edit_message_text(
                 f"Could not update {result.recipe.title}: {exc}",
                 reply_markup=kb.replace_keyboard(key),
@@ -919,7 +929,20 @@ class MonicaBot:
                 f"{result.recipe.title} is no longer in the library. Send it again to save it as new."
             )
             return
-        await query.edit_message_text(render.render_replaced(updated.title), parse_mode=ParseMode.HTML)
+        text = render.render_replaced(updated.title)
+        text += await self._attach_original(updated.notion_page_id, original)
+        await query.edit_message_text(text, parse_mode=ParseMode.HTML)
+
+    async def _attach_original(self, page_id, original) -> str:
+        """Put the photo a recipe was read from on its page. Returns a note for
+        the reply when that failed - the recipe itself is saved either way."""
+        attach = getattr(self._recipes, "attach_original", None)
+        if not (original and page_id and attach):
+            return ""
+        if await asyncio.to_thread(attach, page_id, *original):
+            return ""
+        return " " + render._i("(the original photo could not be added to its page - keep it, "
+                               "it has the method)")
 
     async def _save_staged(self, query, key: str) -> None:
         if key in self._replacing:
@@ -928,6 +951,7 @@ class MonicaBot:
             return
         result = self._staging.pop(key, None)
         cover = self._covers.pop(key, None)
+        original = self._originals.pop(key, None)
         if result is None:
             await query.edit_message_text("That recipe is no longer staged.")
             return
@@ -940,6 +964,8 @@ class MonicaBot:
             self._staging[key] = result
             if cover:
                 self._covers[key] = cover
+            if original:
+                self._originals[key] = original
             await query.edit_message_text(
                 f"Could not save {result.recipe.title}: {exc}",
                 reply_markup=kb.ingestion_keyboard(key),
@@ -953,6 +979,7 @@ class MonicaBot:
             and not await asyncio.to_thread(set_cover, saved.notion_page_id, *cover)
         ):
             text += " " + render._i("(the photo could not be set as its cover)")
+        text += await self._attach_original(saved.notion_page_id, original)
         await query.edit_message_text(text, parse_mode=ParseMode.HTML)
 
     # -- callbacks -------------------------------------------------------
@@ -1004,6 +1031,7 @@ class MonicaBot:
         if action == kb.ACTION_DISCARD_INGEST:
             self._staging.pop(key, None)
             self._covers.pop(key, None)
+            self._originals.pop(key, None)
             self._replacing.discard(key)
             await query.edit_message_text("Discarded.")
             return

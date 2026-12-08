@@ -338,7 +338,7 @@ Notion until you tap Save.
 | An NYT Cooking link | Your account's API, as `/nyt` does: exact lines, the cover photo, your notes | `MONICA_NYT_COOKIE` |
 | Any other recipe link | The page's recipe markup; the LLM only if there is none | the LLM for pages without markup |
 | A PDF | The same as `import_pdfs.py`: the source URL from the printed header, the text layer, the dish photo as cover. The caption, if any, is a title hint | the LLM |
-| A photo | The LLM reads the image; the caption is a title hint. Flagged for review - quantities read off an image are the likeliest to be wrong | the LLM |
+| A photo | The LLM reads the image; the caption is a title hint. Flagged for review - quantities read off an image are the likeliest to be wrong. On Save (or Replace) the photo itself goes on the recipe's Notion page under **Original recipe**: Notion keeps ingredients but not the method, and a cookbook page has no link to go back to. It is not made the cover | the LLM |
 
 **For sites that refuse automated fetching** (The Woks of Life, RecipeTin Eats,
 anything behind Cloudflare), print the recipe to PDF in your browser and send
@@ -673,7 +673,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 401 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 457 tests, ~20s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean
@@ -699,7 +699,7 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_health.py` | Pre-flight checks name their fix; the Telegram notifier |
 | `test_runner.py` | Unattended decisions: never plan over a waiting week, alert once per problem, remind once |
 | `test_bot_commands.py` | Every command has a handler and a `/help` line; the `/` menu is valid, set only for allowed chats, and a failure to set it is not fatal |
-| `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, an existing recipe offered as Replace, never Save, a failed save kept staged; the Anthropic health check |
+| `test_bot_ingest.py` | PDFs, links and photos from Telegram: parsed off the event loop, staged until Save, the PDF's photo as cover, a photo kept on its page under Original recipe, an existing recipe offered as Replace, never Save, a failed save kept staged; the Anthropic health check |
 | `test_duplicates.py` | Near-duplicates on the real library's titles: one pair of 2,628 flagged, reworded titles find their originals, the same link matches under any title; the bot asks with *Save anyway* and never reads the full library to check |
 | `test_pairing.py` | Vegetable sides: which mains need one and which dishes are one (seasoning and pantry lines are not vegetables), same cuisine first and clashes never, fits the evening with the main, rotates, replaced when it breaks a rule, stored as `main+side` in Notion |
 | `test_replace.py` | Replace: a re-import takes only the source's fields (ingredients, servings, times, link, stars) and only where the new copy has them; title, cuisine, tags, rating, Times Cooked, notes and cover stay; Notion writes six properties and swaps the ingredient bullets |

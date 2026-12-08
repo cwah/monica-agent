@@ -51,6 +51,9 @@ def resolve_data_source(client, database_id: str) -> str:
     return sources[0]["id"]
 
 
+#: Heading over the photo a recipe was read from (`attach_original`).
+ORIGINAL_HEADING = "Original recipe"
+
 #: The Notion properties a re-import may write: `Recipe.SOURCE_FIELDS` as stored.
 _SOURCE_PROPERTIES = frozenset({
     "Source URL", "Author", "Servings", "Total Minutes", "Source Stars", "Source Reviews",
@@ -281,20 +284,45 @@ class NotionRecipeRepository(_DataSourceBacked):
         create, send, then reference the upload id.
         """
         try:
-            upload = self._client.file_uploads.create(
-                filename=filename, content_type=media_type, mode="single_part"
-            )
-            self._client.file_uploads.send(
-                file_upload_id=upload["id"], file=(filename, data, media_type)
-            )
+            upload_id = self._upload(data, filename, media_type)
             self._client.pages.update(
                 page_id=page_id,
-                cover={"type": "file_upload", "file_upload": {"id": upload["id"]}},
+                cover={"type": "file_upload", "file_upload": {"id": upload_id}},
             )
             return True
         except Exception:
             log.exception("could not set cover on %s", page_id)
             return False
+
+    def attach_original(self, page_id: str, data: bytes, filename: str, media_type: str) -> bool:
+        """Keep the photo a recipe was read from, in the page body.
+
+        Notion holds a recipe's ingredients but not its method, and a photo of
+        a cookbook page has no link to go back to - without this, the steps
+        are gone the moment the recipe is saved. Added under its own heading,
+        after everything else; never the cover, since a picture of a printed
+        page makes a poor gallery tile.
+        """
+        try:
+            upload_id = self._upload(data, filename, media_type)
+            self._client.blocks.children.append(block_id=page_id, children=[
+                {"object": "block", "type": "heading_2",
+                 "heading_2": {"rich_text": mappers.rich_text(ORIGINAL_HEADING)}},
+                {"object": "block", "type": "image",
+                 "image": {"type": "file_upload", "file_upload": {"id": upload_id}}},
+            ])
+            return True
+        except Exception:
+            log.exception("could not attach the original photo to %s", page_id)
+            return False
+
+    def _upload(self, data: bytes, filename: str, media_type: str) -> str:
+        """Notion's three-step upload, first two steps: create, send. Returns the id."""
+        upload = self._client.file_uploads.create(
+            filename=filename, content_type=media_type, mode="single_part"
+        )
+        self._client.file_uploads.send(file_upload_id=upload["id"], file=(filename, data, media_type))
+        return upload["id"]
 
     def set_cover_from_url(self, page_id: str, url: str) -> bool:
         """Point the cover at an image hosted elsewhere. No upload, no copy."""

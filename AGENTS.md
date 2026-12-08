@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 401 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 457 tests, ~20s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -54,6 +54,12 @@ context_retriever -> meal_planner -> guardrail -> grocery_calculator -> quality_
 Two bounded loops: the guardrail can send a plan back (`MAX_REVISIONS = 3`, then
 it escalates to the human rather than spinning), and a human rejection does the
 same with the rejected recipe excluded.
+A waiting plan can also be *changed* rather than judged: a swap goes to
+`meal_planner`, which replaces one cook and keeps the rest, and a list edit goes
+to `grocery_calculator`; both come back to the gate. Neither counts against the
+revision budget - each is a human's tap. List edits are stored as
+`grocery_edits` and applied on top of every recalculated list, so a swap does
+not undo them.
 
 **Selection is deterministic, not LLM-driven.** `graph/nodes/planner.py` scores
 every (day, recipe) pair with module-level weights and prints the breakdown into
@@ -61,7 +67,10 @@ the trace. The LLM writes rationale prose *after* the decision, and does recipe
 parsing and vision — jobs where a wrong answer is cosmetic or reviewable. Ties
 are broken by a total order (`_rank`), because score alone is not one and
 identical data was producing different weeks depending on repository iteration
-order.
+order. The household's stated priorities: buy as few distinct things as
+possible and reuse each across the week (a second use for the cilantro), and
+rotate proteins across weeks (`W_PROTEIN_RECENT_WEEKS`), not only within one.
+These apply equally when choosing a replacement for a swapped meal.
 
 **Unattended runs** (`runner.py`, `scripts/run_monica.py`) start with
 `health.py`: a real round trip to every service, each failure carrying its fix.

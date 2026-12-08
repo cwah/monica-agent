@@ -23,6 +23,7 @@ class CoveringRepo(InMemoryRecipeRepository):
     def __init__(self, recipes=None, *, cover_ok=True):
         super().__init__(recipes if recipes is not None else [])
         self.covers: list[tuple[str, int, str]] = []
+        self.originals: list[tuple[str, bytes, str]] = []
         self._cover_ok = cover_ok
 
     def upsert_recipe(self, recipe):
@@ -31,6 +32,10 @@ class CoveringRepo(InMemoryRecipeRepository):
 
     def set_cover_from_bytes(self, page_id, data, filename, media_type):
         self.covers.append((page_id, len(data), media_type))
+        return self._cover_ok
+
+    def attach_original(self, page_id, data, filename, media_type):
+        self.originals.append((page_id, bytes(data), media_type))
         return self._cover_ok
 
 
@@ -111,6 +116,7 @@ def test_a_pdf_is_parsed_staged_and_saved_with_its_photo(monkeypatch):
     assert saved.title == "Chinese Braised Chicken with Mushrooms"
     assert saved.user_vetted                     # the household chose it
     assert repo.covers == [(f"page-{saved.id}", 9000, "image/jpeg")]
+    assert repo.originals == []                  # the PDF has its link; only photos are kept
     assert "Saved" in edits[-1]
 
 
@@ -268,3 +274,64 @@ def test_anthropic_check_warns_without_a_key_and_on_a_rejected_one():
 def test_anthropic_check_passes_when_the_model_is_found():
     client = SimpleNamespace(models=SimpleNamespace(retrieve=lambda model: {"id": model}))
     assert check_anthropic("sk", "claude-haiku", client=client).status is Status.OK
+
+
+# -- the photo a recipe was read from -----------------------------------------
+
+
+def _photo_flow(monkeypatch, repo):
+    from monica.ingestion import vision
+
+    monkeypatch.setattr(vision, "ingest_image", lambda *a, **k: _result("nonna-ragu", "Nonna's Ragu"))
+    bot = _bot(repo, FakeLLM())
+    update, ctx, _, kwargs = _update(photo=[SimpleNamespace(file_id="p")], file_bytes=b"cookbook page")
+    asyncio.run(bot.on_photo(update, ctx))
+    return bot, kwargs
+
+
+def test_a_recipe_read_from_a_photo_keeps_the_photo_on_its_page(monkeypatch):
+    repo = CoveringRepo()
+    bot, kwargs = _photo_flow(monkeypatch, repo)
+    edits, _ = _tap(bot, _save_button(kwargs))
+    assert repo.originals == [("page-nonna-ragu", b"cookbook page", "image/jpeg")]
+    assert repo.covers == []                     # a page of print is not a gallery tile
+    assert "Saved" in edits[-1] and "could not" not in edits[-1]
+    assert bot._originals == {}
+
+
+def test_a_photo_that_cannot_be_attached_says_to_keep_it(monkeypatch):
+    repo = CoveringRepo(cover_ok=False)
+    bot, kwargs = _photo_flow(monkeypatch, repo)
+    edits, _ = _tap(bot, _save_button(kwargs))
+    assert len(repo.list_recipes()) == 1
+    assert "keep it" in edits[-1]
+
+
+def test_discarding_a_photo_recipe_forgets_the_photo(monkeypatch):
+    bot, kwargs = _photo_flow(monkeypatch, CoveringRepo())
+    _tap(bot, kwargs[-1]["reply_markup"].inline_keyboard[0][1].callback_data)
+    assert bot._originals == {}
+
+
+def test_notion_puts_the_photo_under_a_heading_in_the_page_body():
+    from monica.integrations.notion.repository import ORIGINAL_HEADING, NotionRecipeRepository
+    from tests.test_notion_repository import FakeNotion
+
+    client = FakeNotion()
+    sent = []
+    client.file_uploads = SimpleNamespace(
+        create=lambda **kw: {"id": "up-1"},
+        send=lambda file_upload_id, file: sent.append((file_upload_id, file[0], file[2])),
+    )
+    covers = []
+    client.pages.update = lambda **kw: covers.append(kw)
+    client.blocks_by_page["page-1"] = [{"type": "bulleted_list_item"}]
+
+    assert NotionRecipeRepository(client, "recipes-db").attach_original(
+        "page-1", b"jpg", "recipe-photo.jpg", "image/jpeg")
+
+    assert sent == [("up-1", "recipe-photo.jpg", "image/jpeg")]
+    heading, image = client.blocks_by_page["page-1"][1:]
+    assert heading["heading_2"]["rich_text"][0]["text"]["content"] == ORIGINAL_HEADING
+    assert image["image"] == {"type": "file_upload", "file_upload": {"id": "up-1"}}
+    assert covers == []                          # not the cover
