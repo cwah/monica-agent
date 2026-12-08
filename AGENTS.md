@@ -1,6 +1,6 @@
-# AGENTS.md
+# CLAUDE.md
 
-This file provides guidance to Codex (claude.ai/code) when working with code in this repository.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 Monica is a weekly meal-planning agent for one household: it plans dinners from a
 recipe library, enforces dietary rules, computes a grocery list split across the
@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 380 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 401 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way
@@ -115,8 +115,10 @@ advisories carried to the human.
   `/note` and after-dinner prompt) goes through `add_note`, which writes only
   the callout: `upsert_recipe` rewrites every property from the copy it is
   given, and would put back a Times Cooked logged a moment earlier. For the
-  same reason the bot will not stage a recipe already in the library: Save
-  would overwrite the human's edits with a freshly parsed copy.
+  same reason a recipe already in the library is never offered Save, only
+  Replace, which calls `refresh_from_source`: it writes `SOURCE_FIELDS` only
+  (`Recipe.refreshed_from`) and swaps the ingredient bullets, which
+  `upsert_recipe` on an existing page never touches.
 - **Count and mass are never interconverted.** `models/quantity.py` refuses to
   add cloves to heads and the line is split and flagged `needs_review` rather
   than guessing a conversion.
@@ -185,7 +187,7 @@ advisories carried to the human.
   (4.4 arrives as 5) - use `rating.value`.
 - **Several recipe sites refuse automated fetching, and some ask not to be
   crawled.** The Woks of Life, RecipeTin Eats and NYT Cooking disallow
-  `anthropic-ai` and `Codex-Web` in robots.txt; others return Cloudflare 403s.
+  `anthropic-ai` and `Claude-Web` in robots.txt; others return Cloudflare 403s.
   Do not work around either. NYT is the one exception, through the user's own
   account API above, never its pages. For the rest, the PDF route exists for
   exactly this: a page printed from the user's own browser keeps its text
