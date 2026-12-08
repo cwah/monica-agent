@@ -20,7 +20,7 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 | `log_cook.py` | Recipes + Meal Plans | Times Cooked, Cooked Ids, a comment | Notion token + plans db |
 | `sync_nyt.py` | NYT private notes | merges notes into Recipes | `MONICA_NYT_COOKIE` + Notion |
 | `import_pdfs.py` | a folder of PDFs | new Recipes rows + covers | Anthropic key + Notion |
-| `backfill_covers.py` | source pages | page covers, Source URL | Notion (NYT cookie helps) |
+| `backfill_covers.py` | source pages, recipes/*.pdf | page covers, Source URL | Notion (NYT cookie helps) |
 | `check_calendar.py` | Google Calendar | nothing | `credentials.json` |
 | `check_health.py` | every service, one round trip each | nothing (`--notify`: one Telegram message) | whatever is configured |
 | `run_monica.py` | everything | plans, grocery rows, pantry, Telegram | **all of it** - refuses to start on stand-ins |
@@ -464,11 +464,15 @@ One LLM call per PDF, so dry-run first.
 ```bash
 .venv/bin/python scripts/backfill_covers.py --dry-run
 .venv/bin/python scripts/backfill_covers.py
+.venv/bin/python scripts/backfill_covers.py --pdf --dry-run
 ```
 
 Repairs source URLs from the PDFs and gives any cover-less recipe the social
-preview image from its source page. Sites that refuse automated requests are
-skipped and reported.
+preview image from its source page, or, where the page gives nothing or may
+not be fetched, the photo embedded in its PDF in `recipes/`. `--pdf` instead
+swaps PDF-photo covers (uploaded files, never a `dish.*` photo from `/photo`)
+for the source page's image. Sites that refuse automated requests, or ask
+Anthropic's agents not to fetch them in robots.txt, are skipped and reported.
 
 ## Adding recipes
 
