@@ -13,6 +13,10 @@ Four responsibilities:
 4. **After dinner** - on a cook night it asks whether the meal happened, logs
    it, and takes the next message as a note on that recipe. /note does the
    same for any recipe, found by part of its title.
+5. **Changing a waiting plan** - "swap tuesday" (or the Swap button) replaces
+   one cook and keeps the rest; any other message about the list ("add 2
+   lemons", "we have rice") is read into edits and applied after one tap.
+   Both go back through the graph and come back for approval.
 
 Authorisation is a hard allowlist on chat id. This bot can eventually place
 grocery orders, so an unknown chat gets nothing, not even an error that confirms
@@ -23,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 import time
 from datetime import date, timedelta
@@ -39,9 +44,9 @@ from telegram.ext import (
     filters,
 )
 
-from ... import cooked
-from ...graph.state import ApprovalDecision, recipe_lookup
-from ...models import GroceryList, MealPlan
+from ... import cooked, grocery_edits
+from ...graph.state import ApprovalDecision, SwapRequest, recipe_lookup
+from ...models import GroceryEdit, GroceryList, MealPlan
 from . import keyboards as kb
 from . import render
 
@@ -61,12 +66,61 @@ NO_LLM = (
 )
 
 NOTE_USAGE = "To add a note: /note <part of the recipe's title>: <your note>"
+EDIT_USAGE = (
+    "While a plan waits for approval, tell me what to change: \"add 2 lemons\", "
+    "\"remove the cilantro\", \"we have rice\", \"swap tuesday\", "
+    "\"swap tuesday for japchae\"."
+)
+#: A question about the list stays open this long; the answer is read
+#: together with the message that raised it.
+CLARIFY_WINDOW_SECONDS = 30 * 60
+
+_DAY_WORDS = {
+    "mon": 0, "monday": 0, "tue": 1, "tues": 1, "tuesday": 1, "wed": 2, "wednesday": 2,
+    "thu": 3, "thur": 3, "thurs": 3, "thursday": 3, "fri": 4, "friday": 4,
+    "sat": 5, "saturday": 5, "sun": 6, "sunday": 6,
+}
+_SWAP = re.compile(r"^\s*/?swap(?:@\w+)?\b(.*)$", re.IGNORECASE | re.DOTALL)
+_FILLER = {"a", "the", "one", "meal", "dinner", "something", "on", "out", "please"}
+
+
+def _title_words(text: str) -> str:
+    """Everything after "swap", minus filler words - for matching a whole title."""
+    match = _SWAP.match(text or "")
+    words = re.findall(r"[\w'-]+", match.group(1).lower()) if match else []
+    return " ".join(w for w in words if w not in _FILLER and w not in _DAY_WORDS)
+
+
+def parse_swap(text: str) -> tuple[int | None, str | None, str | None] | None:
+    """(weekday, the meal named, the replacement named), or None if the message
+    is not a swap at all.
+
+    "swap tuesday for japchae" -> (1, None, "japchae"); "swap the tostadas" ->
+    (None, "tostadas", None); "swap a meal" -> (None, None, None). The weekday
+    is 0 for Monday; the caller places it in the plan's week.
+    """
+    match = _SWAP.match(text or "")
+    if not match:
+        return None
+    rest = match.group(1).strip().lower()
+    parts = re.split(r"\b(?:for|with|to)\b", rest, maxsplit=1)
+    head, recipe = parts[0], parts[1] if len(parts) > 1 else ""
+    weekday = None
+    named = []
+    for word in re.findall(r"[\w'-]+", head):
+        if word in _DAY_WORDS:
+            weekday = _DAY_WORDS[word]
+        elif word not in _FILLER:
+            named.append(word)
+    recipe = " ".join(w for w in re.findall(r"[\w'-]+", recipe) if w not in _FILLER)
+    return weekday, (" ".join(named) or None) if weekday is None else None, recipe or None
 
 #: Every command: (name, method, menu description). The one list behind the
 #: handlers, /help and Telegram's "/" menu, so a new command cannot be missing
 #: from any of them.
 COMMANDS = (
     ("plan", "cmd_plan", "Plan next week, or show the plan waiting for approval"),
+    ("swap", "cmd_swap", "Swap one meal: /swap, /swap tuesday, /swap tuesday for <title words>"),
     ("note", "cmd_note", "Add a note to a recipe: /note <title words>: <note>"),
     ("nyt", "cmd_nyt", "Pull in NYT Cooking notes and list recipes not yet imported"),
     ("status", "cmd_status", "Whether a planning run is in progress"),
@@ -80,6 +134,7 @@ def help_text() -> str:
     lines += [
         "",
         "Send a recipe link, a photo or a PDF to import a recipe.",
+        'While a plan waits for approval, message changes to the list: "add 2 lemons", "we have rice".',
         "On cook nights Monica asks after dinner whether you made it, and takes a note.",
     ]
     return "\n".join(lines)
@@ -132,6 +187,10 @@ class MonicaBot:
         self._covers: dict[str, tuple[bytes, str, str]] = {}
         #: Chat to notify when the graph reaches the approval node.
         self._approval_chat: int | None = None
+        #: List edits read back and waiting for Apply: token -> (week, edits).
+        self._edits: dict[str, tuple[date, list[GroceryEdit]]] = {}
+        #: chat id -> (the message that raised a question, monotonic time asked).
+        self._clarifying: dict[int, tuple[str, float]] = {}
 
     # -- wiring ----------------------------------------------------------
 
@@ -432,16 +491,178 @@ class MonicaBot:
         self._awaiting_note[chat_id] = (recipe_id, title, time.monotonic())
 
     async def on_text(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
-        """A plain message: a note, if one was just asked for."""
+        """A plain message: a note if one was just asked for, else a swap or a
+        change to the list of a plan waiting for approval."""
         if not self._authorized(update):
             return
         chat = update.effective_chat.id
+        text = update.message.text or ""
         waiting = self._awaiting_note.pop(chat, None)
-        if waiting is None or time.monotonic() - waiting[2] > NOTE_WINDOW_SECONDS:
-            await update.message.reply_text(NOTE_USAGE)
+        if waiting is not None and time.monotonic() - waiting[2] <= NOTE_WINDOW_SECONDS:
+            recipe_id, title, _ = waiting
+            await self._save_note(update.message.reply_text, recipe_id, title, text)
             return
-        recipe_id, title, _ = waiting
-        await self._save_note(update.message.reply_text, recipe_id, title, update.message.text or "")
+
+        if parse_swap(text) is not None:
+            await self._swap_from_text(update.message.reply_text, chat, text)
+            return
+
+        week = await asyncio.to_thread(self._waiting_week)
+        if week is None:
+            await update.message.reply_text(f"{NOTE_USAGE}\n\n{EDIT_USAGE}")
+            return
+        await self._edit_list(update.message.reply_text, chat, week, text)
+
+    # -- changing a waiting plan -------------------------------------------
+
+    def _waiting_week(self) -> date | None:
+        """The week whose plan is waiting for approval: next week's, or - on a
+        Sunday morning before the first order - this one's."""
+        today = self._today()
+        for week in (next_sunday(today), next_sunday(today) - timedelta(days=7)):
+            snapshot = self._orchestrator.state(week)
+            if "approval_gate" in (getattr(snapshot, "next", None) or ()):
+                return week
+        return None
+
+    def _waiting_values(self, week: date) -> dict:
+        return getattr(self._orchestrator.state(week), "values", {}) or {}
+
+    async def cmd_swap(self, update: Update, ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        if not self._authorized(update):
+            return
+        await self._swap_from_text(
+            update.message.reply_text, update.effective_chat.id, update.message.text or "/swap"
+        )
+
+    async def _swap_from_text(self, send, chat_id: int, text: str) -> None:
+        weekday, named, query = parse_swap(text) or (None, None, None)
+        week = await asyncio.to_thread(self._waiting_week)
+        if week is None:
+            await send("No plan is waiting for approval, so there is nothing to swap.")
+            return
+        values = await asyncio.to_thread(self._waiting_values, week)
+        plan: MealPlan | None = values.get("plan")
+        if plan is None or not plan.cook_sessions:
+            await send("Nothing is cooked this week, so there is nothing to swap.")
+            return
+
+        cooks = self._cooks(plan, values)
+        # "with" and "for" are in plenty of titles: "swap roasted sausages
+        # with chickpeas" names one meal, it does not ask for chickpeas.
+        whole = _title_words(text)
+        if weekday is None and whole:
+            hits = [d for d, title in cooks if all(w in title.lower() for w in whole.split())]
+            if len(hits) == 1:
+                named, query = whole, None
+
+        day = None
+        if weekday is not None:
+            day = next(d for d in plan.week_days if d.weekday() == weekday)
+        elif named:
+            # The meal by its title: "swap the tostadas".
+            words = named.split()
+            hits = [d for d, title in cooks if all(w in title.lower() for w in words)]
+            if len(hits) != 1:
+                await send(
+                    f"Which meal? Nothing this week is called {named!r}." if not hits
+                    else f"More than one meal matches {named!r}.",
+                    reply_markup=kb.swap_keyboard(week, cooks),
+                )
+                return
+            day = hits[0]
+        if day is None:
+            if query:
+                await send(f"Which day should {query} go on? For example: swap tuesday for {query}")
+                return
+            await send("Which meal?", reply_markup=kb.swap_keyboard(week, cooks))
+            return
+
+        session = plan.session_for(day)
+        if session is None:
+            await send(f"Nothing is cooked or reheated on {day:%A}, so there is nothing to swap.")
+            return
+
+        recipe_id = None
+        if query:
+            # Only what can be planned this week: the candidates already
+            # passed the dietary rules and the calendar.
+            matches = cooked.match_recipes(values.get("candidate_recipes", []), query)
+            if not matches:
+                await send(
+                    f"No recipe that can be planned this week has all of: {query}. "
+                    "It may be ruled out this week, or not in the library."
+                )
+                return
+            if len(matches) > 1:
+                sample = "\n".join(f"  \N{BULLET} {r.title}" for r in matches[:5])
+                await send(f"{len(matches)} recipes match {query!r} - add a word or two.\n{sample}")
+                return
+            recipe_id = matches[0].id
+            if recipe_id == session.recipe_id:
+                await send(f"{matches[0].title} is already {day:%A}'s dinner.")
+                return
+
+        await self._revise(
+            send, chat_id, week,
+            ApprovalDecision(approved=False, decided_at=self._today(),
+                             swap=SwapRequest(day=day, recipe_id=recipe_id)),
+            f"Swapping {session.day:%A}'s dinner...",
+        )
+
+    @staticmethod
+    def _cooks(plan: MealPlan, values: dict) -> list[tuple[date, str]]:
+        lookup = recipe_lookup(values)
+        return [
+            (s.day, lookup[s.recipe_id].title if s.recipe_id in lookup else s.recipe_id)
+            for s in plan.cook_sessions
+        ]
+
+    async def _revise(self, send, chat_id: int, week: date, decision: ApprovalDecision,
+                      progress: str) -> None:
+        """Resume with a change, and show the plan that comes back for approval."""
+        await send(progress)
+        state = await asyncio.to_thread(self._orchestrator.resume, week, decision)
+        await self._send_approval(chat_id, None, state, week)
+
+    async def _edit_list(self, send, chat_id: int, week: date, text: str) -> None:
+        if self._llm is None:
+            await send(NO_LLM.format(what="a change to the list"))
+            return
+        asked = self._clarifying.pop(chat_id, None)
+        if asked and time.monotonic() - asked[1] <= CLARIFY_WINDOW_SECONDS:
+            text = f"{asked[0]}\n(Their answer to your question: {text})"
+
+        values = await asyncio.to_thread(self._waiting_values, week)
+        grocery: GroceryList | None = values.get("grocery_list")
+        if grocery is None:
+            await send("There is no list for that week yet.")
+            return
+        try:
+            parsed = await asyncio.to_thread(grocery_edits.parse, text, grocery, self._llm)
+        except Exception as exc:  # report, never crash the bot
+            log.exception("reading a list edit failed")
+            await send(f"Could not read that as a change to the list: {exc}")
+            return
+
+        if parsed.clarify:
+            self._clarifying[chat_id] = (text, time.monotonic())
+            await send(parsed.clarify)
+            return
+        if not parsed.edits:
+            if parsed.not_on_list:
+                await send(f"Not on the list: {', '.join(parsed.not_on_list)}. Nothing to change.")
+            else:
+                await send(f"I could not find a change to the list in that.\n\n{EDIT_USAGE}")
+            return
+
+        token = secrets.token_hex(4)
+        self._edits[token] = (week, parsed.edits)
+        await send(
+            render.render_edits(parsed.edits, grocery.orders, parsed.not_on_list),
+            parse_mode=ParseMode.HTML,
+            reply_markup=kb.edits_keyboard(token),
+        )
 
     async def _save_note(self, send, recipe_id: str, title: str, text: str) -> None:
         if not text.strip():
@@ -807,34 +1028,73 @@ class MonicaBot:
                 text = "Nothing to show yet."
 
             await query.edit_message_text(
-                text, parse_mode=ParseMode.HTML, reply_markup=kb.approval_keyboard(week)
+                text,
+                parse_mode=ParseMode.HTML,
+                reply_markup=kb.approval_keyboard(week, can_swap=bool(plan and plan.cook_sessions)),
             )
             return
 
         if action == kb.ACTION_SWAP:
             week = date.fromisoformat(key)
-            snapshot = self._orchestrator.state(week)
-            plan = (getattr(snapshot, "values", {}) or {}).get("plan")
-            # Sides too: dropping one replans with another side, or none.
-            ids = plan.dish_ids if plan else []
-            await query.edit_message_reply_markup(reply_markup=kb.swap_keyboard(week, ids))
+            values = self._waiting_values(week)
+            plan = values.get("plan")
+            if plan is None or not plan.cook_sessions:
+                await query.answer("Nothing is cooked this week, so there is nothing to swap.")
+                return
+            await query.edit_message_reply_markup(
+                reply_markup=kb.swap_keyboard(week, self._cooks(plan, values))
+            )
+            return
+
+        if action in (kb.ACTION_SWAP_DAY, kb.ACTION_SWAP_AUTO):
+            week_key, _, day_key = key.partition(":")
+            week = date.fromisoformat(week_key)
+            if await asyncio.to_thread(self._waiting_week) != week:
+                await query.edit_message_text("That plan is no longer waiting for approval.")
+                return
+            day = date.fromisoformat(day_key) if day_key else None
+            await self._revise(
+                query.edit_message_text, query.message.chat_id, week,
+                ApprovalDecision(approved=False, decided_at=self._today(), swap=SwapRequest(day=day)),
+                f"Swapping {day:%A}'s dinner..." if day else "Choosing a meal to swap...",
+            )
+            return
+
+        if action == kb.ACTION_EDITS_CANCEL:
+            self._edits.pop(key, None)
+            await query.edit_message_text("Cancelled - the list is unchanged.")
+            return
+
+        if action == kb.ACTION_EDITS_APPLY:
+            staged = self._edits.pop(key, None)
+            if staged is None:
+                await query.edit_message_text("Those changes have expired - send them again.")
+                return
+            week, edits = staged
+            if await asyncio.to_thread(self._waiting_week) != week:
+                await query.edit_message_text("That plan is no longer waiting for approval.")
+                return
+            await self._revise(
+                query.edit_message_text, query.message.chat_id, week,
+                ApprovalDecision(approved=False, decided_at=self._today(), grocery_edits=edits),
+                "Updating the list...",
+            )
+            return
 
     async def _resume(self, query, action: str, key: str) -> None:
         """Resume the suspended graph with the human's decision."""
         approved = action == kb.ACTION_APPROVE
-        # On reject, `key` may be a recipe id rather than a week.
         try:
             week = date.fromisoformat(key)
-            rejected: list[str] = []
         except ValueError:
-            week = next_sunday()
-            rejected = [key]
+            # A "Drop <recipe>" button from before swaps kept the week.
+            await query.edit_message_text("That button is out of date - tap Swap a meal again.")
+            return
 
         decision = ApprovalDecision(
             approved=approved,
             decided_at=date.today(),
             decided_by=str(query.from_user.id) if query.from_user else None,
-            rejected_recipe_ids=rejected,
         )
 
         await query.edit_message_text(
@@ -865,6 +1125,11 @@ class MonicaBot:
         attention = render.render_attention(state.get("concerns", []), grocery)
         if attention:
             text = attention + "\n\n" + text
+        changes = render.render_changes(
+            state.get("swap_note", ""), state.get("grocery_edits", []), grocery
+        )
+        if changes:
+            text = changes + "\n\n" + text
         if grocery:
             text += "\n\n" + render.render_item_count(len(grocery.all_lines), len(grocery.orders))
 
@@ -878,7 +1143,7 @@ class MonicaBot:
             chat_id=chat_id,
             text=text,
             parse_mode=ParseMode.HTML,
-            reply_markup=kb.approval_keyboard(week),
+            reply_markup=kb.approval_keyboard(week, can_swap=bool(plan.cook_sessions)),
         )
 
 

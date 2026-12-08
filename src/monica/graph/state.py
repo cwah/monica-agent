@@ -16,6 +16,7 @@ from ..models import (
     BusySlot,
     Concern,
     DayLoad,
+    GroceryEdit,
     GroceryList,
     HouseholdProfile,
     MealPlan,
@@ -31,8 +32,23 @@ def _append(existing: list[Any] | None, new: list[Any] | None) -> list[Any]:
     return [*(existing or []), *(new or [])]
 
 
+class SwapRequest(BaseModel):
+    """Replace one cook and keep the rest of the week as it is.
+
+    `day` None: Monica picks the cook that fits the week worst. `recipe_id`
+    None: Monica picks the replacement, by the same scoring as any plan.
+    """
+
+    day: date | None = None
+    recipe_id: str | None = None
+
+
 class ApprovalDecision(BaseModel):
-    """What the human said at the Telegram gate."""
+    """What the human said at the Telegram gate.
+
+    Not every answer is approve or reject: a swap or a list edit changes the
+    plan and comes back for approval again.
+    """
 
     approved: bool
     decided_at: date | None = None
@@ -40,6 +56,13 @@ class ApprovalDecision(BaseModel):
     feedback: str = ""
     #: Recipe ids the human rejected; the planner must avoid them on replan.
     rejected_recipe_ids: list[str] = Field(default_factory=list)
+    swap: SwapRequest | None = None
+    grocery_edits: list[GroceryEdit] = Field(default_factory=list)
+
+    @property
+    def revises(self) -> bool:
+        """A change to this plan, not a verdict on it."""
+        return not self.approved and (self.swap is not None or bool(self.grocery_edits))
 
 
 class TraceEvent(BaseModel):
@@ -80,12 +103,19 @@ class PlanningState(TypedDict, total=False):
     plan: MealPlan
     revision: int
     excluded_recipe_ids: list[str]
+    #: Set by the approval gate when the human asked to swap one cook; the
+    #: planner then changes that cook only.
+    swap_request: SwapRequest | None
+    #: What the last swap did, in words, for the top of the next approval message.
+    swap_note: str
 
     # -- guardrail -------------------------------------------------------
     violations: list[RuleViolation]
 
     # -- grocery ---------------------------------------------------------
     grocery_list: GroceryList
+    #: The human's changes, applied on top of every recalculated list.
+    grocery_edits: list[GroceryEdit]
     # -- quality check ---------------------------------------------------
     #: What the human should look at before approving. Not violations: the
     #: plan may be right, but it rests on something shaky.
@@ -93,7 +123,7 @@ class PlanningState(TypedDict, total=False):
 
     # -- approval --------------------------------------------------------
     approval: ApprovalDecision
-    status: Literal["running", "awaiting_approval", "approved", "rejected", "failed"]
+    status: Literal["running", "awaiting_approval", "approved", "rejected", "revising", "failed"]
 
     # -- observability ---------------------------------------------------
     trace: Annotated[list[TraceEvent], _append]

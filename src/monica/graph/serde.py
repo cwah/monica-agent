@@ -23,7 +23,9 @@ from ..models import (
     DayLoad,
     DietaryRule,
     Dimension,
+    EditAction,
     GroceryCategory,
+    GroceryEdit,
     GroceryLine,
     GroceryList,
     HouseholdModification,
@@ -57,12 +59,12 @@ from ..models import (
     Vessel,
     WeekAvailability,
 )
-from .state import ApprovalDecision, TraceEvent
+from .state import ApprovalDecision, SwapRequest, TraceEvent
 
 #: Every type that can appear in PlanningState, directly or nested.
 CHECKPOINT_TYPES: tuple[type, ...] = (
     # enums
-    Cuisine, Dimension, GroceryCategory, MealKind, PlanStatus, Protein,
+    Cuisine, Dimension, EditAction, GroceryCategory, MealKind, PlanStatus, Protein,
     ReheatQuality, RuleKind, Season, Severity, SourceType, StorageLocation,
     Unit, Vessel,
     # value objects
@@ -72,9 +74,9 @@ CHECKPOINT_TYPES: tuple[type, ...] = (
     DietaryRule, InfantProfile, StoreProfile, HouseholdProfile,
     BusySlot, DayLoad, CookSession, PlannedMeal, RuleViolation, MealPlan,
     CalendarEvent, TripWindow, WeekAvailability, Concern,
-    GroceryLine, OrderWindow, GroceryList, PantryDraw,
+    GroceryLine, OrderWindow, GroceryList, PantryDraw, GroceryEdit,
     # graph-local
-    ApprovalDecision, TraceEvent,
+    ApprovalDecision, SwapRequest, TraceEvent,
 )
 
 

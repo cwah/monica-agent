@@ -25,6 +25,7 @@ from ...models import (
     CookSession,
     Cuisine,
     DayLoad,
+    GroceryCategory,
     HouseholdProfile,
     MealPlan,
     PlanStatus,
@@ -34,7 +35,8 @@ from ...models import (
     Season,
 )
 from ...pairing import cuisines_go_together, needs_vegetable_side
-from ..state import PlanningState, TraceEvent
+from ..state import PlanningState, TraceEvent, recipe_lookup
+from .grocery import PERISHABLE_CATEGORIES
 
 
 @dataclass
@@ -88,7 +90,72 @@ W_SIDE_PREFERRED_CUISINE = 1.0
 #: Cooked within the last few weeks. Without this the planner proposes the same
 #: week forever whenever the eligible pool is small - which it usually is.
 W_COOKED_RECENTLY = -7.0
+#: Every distinct thing to buy that nothing chosen so far already needs. Small
+#: per item - a dish is not worse for having a long list - but it adds up, and
+#: it is what makes the planner prefer a week that buys fewer things.
+W_NEW_INGREDIENT = -0.25
+#: An ingredient another dish this week already buys. Perishables count for
+#: more: the second use of a bunch of cilantro is the half that would otherwise
+#: be thrown out. Capped, so overlap cannot outvote everything else.
+W_SHARED_PERISHABLE = 0.75
+W_SHARED_OTHER = 0.25
+SHARED_CAP = 3.0
+#: Across weeks: the share of recent cooks that already had this protein,
+#: scaled. Three weeks of chicken makes chicken expensive; one chicken dinner
+#: in three barely registers. The within-week repeat is `W_PROTEIN_REPEAT`.
+W_PROTEIN_RECENT_WEEKS = -6.0
+PROTEIN_WINDOW_DAYS = 21
 RECENCY_DECAY_DAYS = 28
+
+
+@dataclass
+class WeekContext:
+    """What scoring needs to know beyond the recipe and the day.
+
+    `ignore` holds ingredient keys that never reach the shopping list - assumed
+    staples - and `never` the never-order list, so neither counts as a new
+    purchase or a shared one: sharing salt is not reuse. `recent_proteins` is
+    each protein's share of the cooks in the last `PROTEIN_WINDOW_DAYS`.
+    """
+
+    ignore: set[str] = field(default_factory=set)
+    never: set[str] = field(default_factory=set)
+    recent_proteins: dict[Protein, float] = field(default_factory=dict)
+
+    def to_buy(self, recipe: Recipe) -> dict[str, GroceryCategory]:
+        """Ingredient keys this dish would put on the list, with their category."""
+        keys: dict[str, GroceryCategory] = {}
+        for ingredient in recipe.ingredients:
+            key = ingredient.key
+            if ingredient.assumed_staple or key in self.ignore:
+                continue
+            if any(term in key for term in self.never):
+                continue
+            keys[key] = ingredient.category
+        return keys
+
+
+def week_context(state: PlanningState) -> WeekContext:
+    """Built once per planner pass. History ids resolve through the recipes in
+    state; one no longer there simply does not count."""
+    household: HouseholdProfile = state["household"]
+    pantry = state.get("pantry")
+    ignore = {i.name.strip().lower() for i in pantry.items if i.is_staple} if pantry else set()
+
+    lookup = recipe_lookup(state)
+    start = state["week_start"]
+    window = [
+        lookup[rid] for when, rid in state.get("cook_history", [])
+        if rid in lookup and 0 < (start - when).days <= PROTEIN_WINDOW_DAYS
+        and has_protein(lookup[rid])
+    ]
+    shares: dict[Protein, float] = {}
+    for recipe in window:
+        for protein in set(recipe.proteins) - {Protein.NONE}:
+            shares[protein] = shares.get(protein, 0.0) + 1 / len(window)
+    return WeekContext(
+        ignore=ignore, never={n.lower() for n in household.never_order}, recent_proteins=shares
+    )
 
 
 def _recency_penalty(recipe: Recipe, day: date, history: list[tuple[date, str]]) -> float:
@@ -114,8 +181,10 @@ def _score(
     household: HouseholdProfile,
     already_chosen: list[Recipe],
     history: list[tuple[date, str]] | None = None,
+    week: WeekContext | None = None,
 ) -> ScoreCard:
     card = ScoreCard(recipe_id=recipe.id, day=day)
+    week = week or WeekContext()
 
     if recipe.cuisine in household.preferred_cuisines:
         card.terms["preferred_cuisine"] = W_CUISINE_PREFERRED
@@ -161,6 +230,26 @@ def _score(
 
     if any(r.cuisine is recipe.cuisine for r in already_chosen):
         card.terms["cuisine_repeat"] = W_CUISINE_REPEAT
+
+    # Across weeks: the protein the last few weeks leaned on.
+    recent = max((week.recent_proteins.get(p, 0.0) for p in recipe.proteins), default=0.0)
+    if recent:
+        card.terms["protein_recent_weeks"] = W_PROTEIN_RECENT_WEEKS * recent
+
+    # Fewer things to buy, and each used more than once.
+    buying: set[str] = set()
+    for other in already_chosen:
+        buying.update(week.to_buy(other))
+    mine = week.to_buy(recipe)
+    new = [k for k in mine if k not in buying]
+    if new:
+        card.terms["to_buy"] = W_NEW_INGREDIENT * len(new)
+    shared = sum(
+        W_SHARED_PERISHABLE if category in PERISHABLE_CATEGORIES else W_SHARED_OTHER
+        for key, category in mine.items() if key in buying
+    )
+    if shared:
+        card.terms["shared_ingredients"] = min(shared, SHARED_CAP)
 
     # The published average discriminates; the household's own stars do not,
     # because everything they keep is a 5. Fall back to their rating only when
@@ -359,6 +448,11 @@ def build_planner_node(llm: LLMPort | None = None):
                 ],
             }
 
+        swap = state.get("swap_request")
+        current: MealPlan | None = state.get("plan")
+        if swap is not None and current is not None and current.cook_sessions:
+            return _swap(state, swap, current, llm)
+
         candidates: list[Recipe] = list(state.get("candidate_recipes", []))
         loads: list[DayLoad] = state.get("day_loads", [])
         excluded = set(state.get("excluded_recipe_ids", []))
@@ -374,6 +468,7 @@ def build_planner_node(llm: LLMPort | None = None):
             wanted = min(wanted, availability.cooks_supported(household.leftover_nights_per_cook))
         cook_days = _choose_cook_days(state["week_start"], loads, wanted, free)
         load_by_day = {load.day: load for load in loads}
+        week = week_context(state)
 
         chosen: list[Recipe] = []
         sessions: list[CookSession] = []
@@ -386,7 +481,7 @@ def build_planner_node(llm: LLMPort | None = None):
             if not pool:
                 break
 
-            cards = [_score(r, day, load, household, chosen, history) for r in pool]
+            cards = [_score(r, day, load, household, chosen, history, week) for r in pool]
             best_index = min(range(len(cards)), key=lambda i: _rank(cards[i], pool[i]))
             best_recipe, best_card = pool[best_index], cards[best_index]
 
@@ -438,6 +533,134 @@ def build_planner_node(llm: LLMPort | None = None):
         }
 
     return meal_planner
+
+
+#: Score terms in words, for saying why Monica chose to swap a cook.
+_TERM_WORDS = {
+    "over_day_limit": "too long for that evening",
+    "protein_repeat": "repeats a protein from this week",
+    "protein_recent_weeks": "a protein the last few weeks leaned on",
+    "cuisine_repeat": "repeats a cuisine",
+    "cooked_recently": "cooked recently",
+    "out_of_season": "out of season",
+    "reheats_poorly": "reheats poorly",
+    "to_buy": "a long shopping list of its own",
+}
+
+
+def _swap(state: PlanningState, swap, current: MealPlan, llm: LLMPort | None) -> dict:
+    """Replace one cook, keeping the rest of the week exactly as it was.
+
+    The replacement is scored with the rest of the week as already chosen, so
+    it is the dish that best fits *this* week - shares its herbs, avoids its
+    proteins - rather than the best dish in the abstract. When the human did
+    not say which cook, the one that scores worst against the rest goes.
+    """
+    from ..state import SwapRequest
+
+    household: HouseholdProfile = state["household"]
+    lookup = recipe_lookup(state)
+    excluded = set(state.get("excluded_recipe_ids", []))
+    history = list(state.get("cook_history", []))
+    week = week_context(state)
+    load_by_day = {load.day: load for load in state.get("day_loads", [])}
+
+    def others_than(target: CookSession) -> list[Recipe]:
+        return [lookup[s.recipe_id] for s in current.cook_sessions
+                if s is not target and s.recipe_id in lookup]
+
+    def fit(session: CookSession) -> ScoreCard:
+        recipe = lookup[session.recipe_id]
+        load = load_by_day.get(session.day, DayLoad(day=session.day))
+        return _score(recipe, session.day, load, household, others_than(session), history, week)
+
+    why = ""
+    if swap.day is not None:
+        target = current.session_for(swap.day)
+        if target is None:
+            return _swap_result(state, current, swap, f"Nothing is cooked for {swap.day:%A}, so nothing was swapped.")
+    else:
+        scored = [(fit(s), s) for s in current.cook_sessions if s.recipe_id in lookup]
+        if not scored:
+            return _swap_result(state, current, swap, "Could not find a cook to swap.")
+        card, target = min(scored, key=lambda cs: (cs[0].total, cs[1].day))
+        worst = sorted((v, k) for k, v in card.terms.items() if v < 0)[:2]
+        reasons = [_TERM_WORDS.get(k, k.replace("_", " ")) for _, k in worst]
+        why = " - it fit the week worst" + (f" ({', '.join(reasons)})" if reasons else "")
+
+    old = lookup.get(target.recipe_id)
+    old_title = old.title if old else target.recipe_id
+    load = load_by_day.get(target.day, DayLoad(day=target.day))
+    others = others_than(target)
+    taken = {s.recipe_id for s in current.cook_sessions} | {
+        s.side_recipe_id for s in current.cook_sessions if s.side_recipe_id
+    }
+    candidates = [r for r in state.get("candidate_recipes", []) if r.id not in excluded]
+
+    note = ""
+    wanted = swap.recipe_id
+    if wanted is not None and wanted in excluded:
+        named = lookup[wanted].title if wanted in lookup else wanted
+        note = f" {named} broke a rule for that day, so Monica chose instead."
+        wanted = None
+    if wanted is not None and wanted == target.recipe_id:
+        return _swap_result(state, current, swap, f"{old_title} is already {target.day:%A}'s dinner.")
+    if wanted is not None:
+        pool = [r for r in candidates if r.id == wanted]
+        if not pool:
+            return _swap_result(
+                state, current, swap,
+                f"{wanted} cannot be planned this week, so {old_title} stays.",
+            )
+    else:
+        pool = [r for r in candidates if r.id not in taken]
+    if not pool:
+        return _swap_result(state, current, swap, f"Nothing else fits {target.day:%A}, so {old_title} stays.")
+
+    cards = [_score(r, target.day, load, household, others, history, week) for r in pool]
+    best = min(range(len(pool)), key=lambda i: _rank(cards[i], pool[i]))
+    new, new_card = pool[best], cards[best]
+
+    sides = [r for r in state.get("side_recipes", []) if r.id not in excluded]
+    side, side_line = _choose_side(
+        new, target.day, sides, household, (taken - {target.recipe_id, target.side_recipe_id}) | {new.id}, history
+    )
+    replaced = target.model_copy(update={
+        "recipe_id": new.id,
+        "side_recipe_id": side.id if side else None,
+        "est_active_minutes": new.effort_minutes + (side.effort_minutes if side else 0),
+    })
+    plan = current.model_copy(deep=True, update={
+        "cook_sessions": [replaced if s is target else s for s in current.cook_sessions],
+        "status": PlanStatus.DRAFT,
+        "revision": state.get("revision", 0),
+        "violations": [],
+    })
+    plan.rebuild_meals()
+    plan.rationale = _rationale(plan, [*others, new], llm)
+
+    summary = f"Swapped {target.day:%A}: {old_title} for {new.title}{why}.{note}"
+    lines = [f"{target.day.isoformat()} -> {new.title}: {new_card.explain()}"]
+    if side_line:
+        lines.append(side_line)
+    return {
+        "plan": plan,
+        # Pin the day: a guardrail retry must swap the same cook again, not
+        # pick whichever now looks worst.
+        "swap_request": SwapRequest(day=target.day, recipe_id=wanted),
+        "swap_note": summary,
+        "excluded_recipe_ids": sorted(excluded | {target.recipe_id}),
+        "trace": [TraceEvent(node="meal_planner", summary=summary, detail={"scores": lines})],
+    }
+
+
+def _swap_result(state: PlanningState, plan: MealPlan, swap, note: str) -> dict:
+    """A swap that changed nothing still says why."""
+    return {
+        "plan": plan,
+        "swap_note": note,
+        "trace": [TraceEvent(node="meal_planner", summary=note)],
+    }
 
 
 def _rationale(plan: MealPlan, chosen: list[Recipe], llm: LLMPort | None) -> str:

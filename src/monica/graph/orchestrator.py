@@ -21,6 +21,8 @@ r"""The execution graph.
      approval_gate  (interrupt - human decides on Telegram)
        /        \
  approved      rejected -> prepare_revision -> meal_planner
+       |        swap     -> meal_planner (that one cook only)
+       |        edit     -> grocery_calculator (the human's changes on top)
        |
  pantry_updater  (staples bought, stock drawn down)
        |
@@ -116,6 +118,10 @@ def build_graph(
             "__end__": END,
             "pantry_updater": "pantry_updater",
             "prepare_revision": "prepare_revision",
+            # A swap replans one cook; an edit recalculates the list. Both
+            # come back to the gate.
+            "meal_planner": "meal_planner",
+            "grocery_calculator": "grocery_calculator",
         },
     )
     graph.add_edge("pantry_updater", END)

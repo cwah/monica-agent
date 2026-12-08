@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from enum import StrEnum
 
 from pydantic import BaseModel, Field
 
@@ -86,6 +87,9 @@ class GroceryList(BaseModel):
         default_factory=list, description="Deliberately omitted, with reason"
     )
     pantry_draws: list[PantryDraw] = Field(default_factory=list)
+    #: The human's edits that matched nothing on this list - usually because a
+    #: swap took away the dish the line was for. Shown, never dropped silently.
+    unapplied_edits: list[str] = Field(default_factory=list)
 
     @property
     def all_lines(self) -> list[GroceryLine]:
@@ -103,3 +107,42 @@ class GroceryList(BaseModel):
     @property
     def supermarket(self) -> list[GroceryLine]:
         return [line for line in self.all_lines if not line.specialty]
+
+
+class EditAction(StrEnum):
+    ADD = "add"
+    REMOVE = "remove"
+    #: Change the amount of a line already on the list.
+    SET = "set"
+    #: "We already have it": off the list, on the assumption it is in the pantry.
+    HAVE = "have"
+
+
+class GroceryEdit(BaseModel):
+    """A change the human asked for, kept apart from the calculated list.
+
+    The list is recalculated whenever the plan changes - a swapped meal, a
+    replan - so an edit stored only as its effect on one list would silently
+    vanish. Stored as edits, they are applied again on top of every new list.
+    """
+
+    action: EditAction
+    #: As on the list when it refers to a line there; as said when added.
+    name: str
+    quantity: Quantity | None = None
+    #: Index of the order window. None: the first order for an add, wherever
+    #: the line already is otherwise.
+    order: int | None = None
+    #: The words this came from, for the trace and the confirmation.
+    said: str = ""
+
+    def describe(self) -> str:
+        amount = self.quantity.humanized() if self.quantity else ""
+        what = f"{amount} {self.name}".strip() if amount not in ("as needed", "to taste") else self.name
+        if self.action is EditAction.ADD:
+            return f"Add {what}"
+        if self.action is EditAction.SET:
+            return f"Change {self.name} to {amount}"
+        if self.action is EditAction.HAVE:
+            return f"Take {self.name} off - assuming it is in the pantry"
+        return f"Remove {self.name}"

@@ -56,6 +56,33 @@ def build_approval_node(approver: ApprovalPort, plans: PlanRepository | None = N
 
         decision = raw if isinstance(raw, ApprovalDecision) else ApprovalDecision(**raw)
 
+        if decision.revises:
+            # A change to this plan: it goes round once more and comes back
+            # here for approval, so nothing is saved as decided.
+            edits = [*state.get("grocery_edits", []), *decision.grocery_edits]
+            return {
+                "plan": plan,
+                "approval": decision,
+                "status": "revising",
+                "swap_request": decision.swap,
+                "swap_note": "",
+                "grocery_edits": edits,
+                "trace": [
+                    TraceEvent(
+                        node="approval_gate",
+                        summary=(
+                            "human asked for a swap"
+                            if decision.swap
+                            else f"human edited the list ({len(decision.grocery_edits)})"
+                        ),
+                        detail={
+                            "swap": decision.swap.model_dump(mode="json") if decision.swap else None,
+                            "edits": [e.describe() for e in decision.grocery_edits],
+                        },
+                    )
+                ],
+            }
+
         if decision.approved:
             plan.status = PlanStatus.APPROVED
             status = "approved"
@@ -70,6 +97,8 @@ def build_approval_node(approver: ApprovalPort, plans: PlanRepository | None = N
             "plan": plan,
             "approval": decision,
             "status": status,
+            "swap_request": None,
+            "swap_note": "",
             "excluded_recipe_ids": [
                 *state.get("excluded_recipe_ids", []),
                 *decision.rejected_recipe_ids,
@@ -91,6 +120,12 @@ def route_after_approval(state: PlanningState) -> str:
     decision = state.get("approval")
     if decision is None:
         return "__end__"
+    # Not bounded by `revision`: each one is a human's tap, and a swap or an
+    # edit should never be what ends the run.
+    if decision.swap is not None and not decision.approved:
+        return "meal_planner"
+    if decision.grocery_edits and not decision.approved:
+        return "grocery_calculator"
     if decision.approved:
         return "pantry_updater"
     if state.get("revision", 0) >= 3:

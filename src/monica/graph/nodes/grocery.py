@@ -23,7 +23,9 @@ from itertools import pairwise
 from ...ingestion.normalize import categorize
 from ...ingredients import is_specialty
 from ...models import (
+    EditAction,
     GroceryCategory,
+    GroceryEdit,
     GroceryLine,
     GroceryList,
     OrderWindow,
@@ -264,6 +266,10 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
             excluded=sorted(excluded),
             pantry_draws=draws,
         )
+        # 5. the human's changes, on top of whatever this pass calculated ----
+        edits = state.get("grocery_edits", [])
+        unapplied = apply_edits(grocery, edits)
+        grocery.unapplied_edits = unapplied
 
         return {
             "grocery_list": grocery,
@@ -279,6 +285,8 @@ def build_grocery_node(recipes_by_id: dict[str, Recipe] | None = None):
                     detail={
                         "excluded": excluded,
                         "pantry_draws": [f"{d.quantity.humanized()} {d.name}" for d in draws],
+                        "edits": [e.describe() for e in edits],
+                        "edits_not_applied": unapplied,
                     },
                 )
             ],
@@ -336,3 +344,70 @@ def _assign_lines(lines: list[GroceryLine], windows: list[OrderWindow], groups: 
 
         target = eligible[-1] if _is_perishable(line) else eligible[0]
         target.lines.append(line)
+
+
+def find_lines(grocery: GroceryList, name: str) -> list[GroceryLine]:
+    """Lines a human means by `name`: the same name, else the one line whose
+    name contains it or is contained in it. Two candidates is ambiguous and
+    matches nothing - guessing which chicken they meant is how the wrong line
+    disappears."""
+    wanted = name.strip().lower()
+    lines = grocery.all_lines
+    exact = [line for line in lines if line.name.strip().lower() == wanted]
+    if exact:
+        return exact
+    loose = [line for line in lines
+             if wanted in line.name.lower() or line.name.lower() in wanted]
+    return loose if len({line.name.lower() for line in loose}) == 1 else []
+
+
+def apply_edits(grocery: GroceryList, edits: list[GroceryEdit]) -> list[str]:
+    """Apply in order, in place. Returns the edits that no longer match anything
+    - a swap can take away the dish a line was for - so they can be reported
+    rather than silently dropped."""
+    unapplied: list[str] = []
+    for edit in edits:
+        if edit.action is EditAction.ADD:
+            if not grocery.orders:
+                unapplied.append(edit.describe())
+                continue
+            index = min(edit.order or 0, len(grocery.orders) - 1)
+            window = grocery.orders[index]
+            quantity = edit.quantity or Quantity.unspecified()
+            same = [line for line in window.lines if line.name.lower() == edit.name.lower()]
+            if same:
+                merged, conflicts = sum_quantities([same[0].quantity, quantity])
+                if len(merged) == 1 and not conflicts:
+                    same[0].quantity = merged[0]
+                    same[0].note = "; ".join(filter(None, [same[0].note, "amount added by you"]))
+                    continue
+            window.lines.append(GroceryLine(
+                name=edit.name, quantity=quantity, category=categorize(edit.name),
+                note="added by you",
+            ))
+            continue
+
+        lines = find_lines(grocery, edit.name)
+        if not lines:
+            unapplied.append(edit.describe())
+            continue
+        if edit.action is EditAction.SET:
+            keep = lines[0]
+            keep.quantity = edit.quantity or keep.quantity
+            keep.needs_review = False
+            keep.note = "amount set by you"
+            lines = lines[1:]
+        for window in grocery.orders:
+            window.lines = [line for line in window.lines if not any(line is gone for gone in lines)]
+        if edit.action is EditAction.REMOVE:
+            grocery.excluded.append(f"{lines[0].name} - removed by you")
+        elif edit.action is EditAction.HAVE:
+            grocery.excluded.append(f"{lines[0].name} - you have it; assumed in the pantry")
+        if edit.action is EditAction.SET and edit.order is not None and grocery.orders:
+            target = grocery.orders[min(edit.order, len(grocery.orders) - 1)]
+            for window in grocery.orders:
+                if keep in window.lines and window is not target:
+                    window.lines.remove(keep)
+                    target.lines.append(keep)
+    grocery.excluded.sort()
+    return unapplied

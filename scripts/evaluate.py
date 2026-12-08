@@ -95,6 +95,10 @@ def main() -> int:
     pool_sizes: list[int] = []
     week_plans: list[tuple[date, list[str]]] = []
     grocery_lines = review_lines = staple_lines = specialty_lines = 0
+    #: Lines a recipe put there, and those more than one dish shares - the
+    #: planner tries to buy fewer things and use each across the week.
+    recipe_lines = shared_lines = 0
+    week_proteins: list[set[str]] = []
     keeper_weeks = 0
     exclusion_reasons = Counter()
     review_reasons = Counter()
@@ -142,6 +146,13 @@ def main() -> int:
         for line in grocery.review_needed:
             review_reasons[_review_reason(line.note)] += 1
         staple_lines += sum(1 for line in grocery.all_lines if line.from_staple_rule)
+        bought = [line for line in grocery.all_lines if not line.from_staple_rule]
+        recipe_lines += len(bought)
+        shared_lines += sum(1 for line in bought if len(line.needed_for) > 1)
+        week_proteins.append({
+            p.value for rid in ids if rid in library
+            for p in library[rid].proteins if p is not Protein.NONE
+        })
         specialty_lines += len(grocery.specialty)
         if any(library[r].reheat_quality.suitable_for_leftovers for r in ids if r in library):
             keeper_weeks += 1
@@ -180,6 +191,17 @@ def main() -> int:
     total_p = sum(proteins.values())
     for p, n in proteins.most_common():
         print(f"  protein  {p:<10} {n:>3}  {bar(n, total_p)}  {n/total_p:.0%}")
+    streaks = {}
+    for p in proteins:
+        run = best = 0
+        for present in week_proteins:
+            run = run + 1 if p in present else 0
+            best = max(best, run)
+        streaks[p] = best
+    if streaks:
+        worst = max(streaks, key=streaks.get)
+        print(f"\n  longest streak   {worst} in {streaks[worst]} weeks running"
+              f" ({', '.join(f'{p} {n}' for p, n in sorted(streaks.items(), key=lambda kv: -kv[1]))})")
     total_c = sum(cuisines.values())
     asian = sum(n for c, n in cuisines.items()
                 if c in {"korean","japanese","chinese","thai","vietnamese","indian","asian_other"})
@@ -196,6 +218,8 @@ def main() -> int:
     print("\nGROCERY")
     print(f"  lines / week       {grocery_lines/WEEKS:.1f}")
     print(f"  from staples       {staple_lines/WEEKS:.1f} per week")
+    print(f"  for recipes        {recipe_lines/WEEKS:.1f} per week; "
+          f"{shared_lines/WEEKS:.1f} of them used by more than one dish")
     print(f"  specialty          {specialty_lines/WEEKS:.1f} per week (stock-up, not Whole Foods)")
     print(f"  needs review       {review_lines} total ({review_lines/max(1,grocery_lines):.0%} of lines)")
     for reason, n in review_reasons.most_common():

@@ -202,9 +202,11 @@ were used.
 .venv/bin/python scripts/evaluate.py 12 --notion  # against the live library
 ```
 
-Reports how much the library actually rotates, protein and cuisine variety, why
-recipes are being excluded, and how often the grocery maths had to give up and
-flag a line for review. No pass/fail — it is a measurement, and the useful
+Reports how much the library actually rotates, protein and cuisine variety
+(including the longest run of weeks with the same protein), why recipes are
+being excluded, how many things each week's recipes put on the list and how
+many of those more than one dish uses, and how often the grocery maths had to
+give up and flag a line for review. No pass/fail — it is a measurement, and the useful
 output is usually the exclusion reasons.
 
 `--notion` is slow (roughly 45 API calls per week planned) because every
@@ -369,6 +371,62 @@ If Save fails (Notion times out), the recipe stays staged and the Save button
 comes back; tap it again. Parsing runs in the background, so the bot keeps
 answering while a page or the LLM takes its time.
 
+## Changing the plan before you approve
+
+While a plan waits for approval you can change it by message, as often as you
+like. Each change goes back through the planner or the grocery maths and comes
+back as a fresh approval message, headed by what changed. Nothing is decided
+until you tap Approve. A swap or an edit never uses up the three replans that
+*Reject & replan* is limited to.
+
+**Swap one meal.** The rest of the week stays exactly as it was.
+
+| You send | What happens |
+|---|---|
+| **Swap a meal** button, or `swap` | One button per cook, by day and title, plus **Monica picks** |
+| `swap tuesday` (or tap Tue) | Tuesday's cook is replaced; Monica picks the replacement |
+| `swap the tostadas` | The meal is found by title words instead of the day |
+| `swap tuesday for japchae` | You pick the replacement, by title words |
+| **Monica picks** | Monica swaps the cook that fits the week worst, and says why |
+
+A leftover night swaps the cook that made it. A replacement you name must be
+plannable this week - it has passed the dietary rules and fits the calendar -
+or Monica says so and changes nothing. The meal you swap out is not offered
+again for that week.
+
+Monica picks a replacement the same way she plans: it should share
+ingredients with the rest of the week (a second use for the cilantro), add
+few new things to buy, and avoid a protein the last three weeks leaned on.
+
+There is no Swap button in a week with nothing to cook.
+
+**Edit the grocery list.** Say what to change in plain words:
+
+```
+add 2 lemons
+add a bag of limes to the second order
+remove the cilantro
+make the chicken thighs 3 lb
+we already have rice
+```
+
+Monica reads the message back as a list of changes - **Apply** or **Cancel** -
+and applies nothing until you tap Apply. Added items go on the first order
+unless you name another. "We have it" takes the line off **on the assumption it
+is in the pantry**; the pantry itself is not changed, and the assumption is
+repeated at the top of the approval message. If a name matches two lines
+("chicken" when there are thighs and breasts), or the message is unclear,
+Monica asks; just answer, and the answer is read with your first message.
+
+Your edits are kept apart from the calculated list and applied again whenever
+the list is recalculated, so swapping a meal does not undo them. An edit that
+no longer matches anything - you removed the shallots, then swapped out the
+dish that needed them - is listed as not applied rather than dropped.
+
+Editing by message needs `MONICA_ANTHROPIC_API_KEY`; swapping does not.
+Lists can only be edited while the plan is waiting: after approval, edit the
+grocery rows in Notion.
+
 ## Importing a folder of PDFs
 
 ```bash
@@ -452,6 +510,7 @@ and a manual `/plan` cannot produce competing plans.
 | Command | What it does |
 |---|---|
 | `/plan` | Plan next week, or show the plan waiting for approval |
+| `/swap`, `/swap tuesday`, `/swap tuesday for <title words>` | Swap one meal of the plan waiting for approval - see *Changing the plan before you approve* |
 | `/note <title words>: <note>` | Add a note to a recipe - see *Confirm what you actually cooked* |
 | `/nyt` | Pull in NYT Cooking notes and list recipes not yet imported |
 | `/status` | Whether a planning run is in progress |
@@ -460,7 +519,8 @@ and a manual `/plan` cannot produce competing plans.
 
 No command is needed to import a recipe: send a link, a photo or a PDF - see
 *Adding a recipe from Telegram*. After dinner on cook nights Monica asks
-whether you made it and takes your reply as a note.
+whether you made it and takes your reply as a note. While a plan waits for
+approval, a plain message changes it - see below.
 
 Monica registers the menu on every start, for the allowed chats only, so a
 stranger who finds the bot sees no commands. The handlers, `/help` and the menu
@@ -643,6 +703,9 @@ unknown option, a dev dependency is missing from the venv: re-run
 | `test_duplicates.py` | Near-duplicates on the real library's titles: one pair of 2,628 flagged, reworded titles find their originals, the same link matches under any title; the bot asks with *Save anyway* and never reads the full library to check |
 | `test_pairing.py` | Vegetable sides: which mains need one and which dishes are one (seasoning and pantry lines are not vegetables), same cuisine first and clashes never, fits the evening with the main, rotates, replaced when it breaks a rule, stored as `main+side` in Notion |
 | `test_replace.py` | Replace: a re-import takes only the source's fields (ingredients, servings, times, link, stars) and only where the new copy has them; title, cuisine, tags, rating, Times Cooked, notes and cover stay; Notion writes six properties and swaps the ingredient bullets |
+| `test_bot_changes.py` | Swaps and list edits from Telegram: by day, by title, Monica picks; buttons say the day; edits read back and applied only on Apply; a question when unsure; no Swap in an empty week |
+| `test_swap_and_edits.py` | Through the graph: a swap changes one cook only and comes back for approval; swaps never end the run; edits survive a swap; ambiguous names match nothing |
+| `test_reuse_scoring.py` | Fewer things to buy, perishables shared across the week, staples ignored, proteins rotated across weeks |
 | `test_bot_plan.py` | `/plan` goes through the runner: shows a waiting plan again, leaves an approved one, never plans a week twice |
 | `test_cooked.py` | After dinner: asks only about tonight's cook in an approved plan, counts a cook once, the next message becomes its note; `/note` finds recipes by title words and saves only after a tap |
 | `test_bot_nyt.py` | `/nyt` syncs notes, offers an Import button per missing recipe, stages taps and NYT links without fetching pages |

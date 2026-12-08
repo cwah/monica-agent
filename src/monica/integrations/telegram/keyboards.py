@@ -17,7 +17,15 @@ ACTION_APPROVE = "ok"
 ACTION_REJECT = "no"
 ACTION_SHOW_PLAN = "plan"
 ACTION_SHOW_LIST = "list"
+#: Opens the swap menu.
 ACTION_SWAP = "swap"
+#: Key "<week>:<day>", both ISO dates: swap the cook that covers that day.
+ACTION_SWAP_DAY = "sw"
+#: Key is the week: Monica chooses which cook to swap.
+ACTION_SWAP_AUTO = "sw*"
+#: Grocery edits staged for confirmation; the key is a staging token.
+ACTION_EDITS_APPLY = "ge+"
+ACTION_EDITS_CANCEL = "ge-"
 ACTION_CONFIRM_INGEST = "ing+"
 ACTION_DISCARD_INGEST = "ing-"
 #: Re-import over a recipe already in the library; see `refresh_from_source`.
@@ -48,32 +56,52 @@ def decode(data: str) -> tuple[str, str]:
     return action, key
 
 
-def approval_keyboard(week_start: date) -> InlineKeyboardMarkup:
-    key = week_start.isoformat()
-    return InlineKeyboardMarkup(
-        [
-            [
-                InlineKeyboardButton("View plan", callback_data=encode(ACTION_SHOW_PLAN, key)),
-                InlineKeyboardButton("View list", callback_data=encode(ACTION_SHOW_LIST, key)),
-            ],
-            [InlineKeyboardButton("Swap a meal", callback_data=encode(ACTION_SWAP, key))],
-            [
-                InlineKeyboardButton("Approve", callback_data=encode(ACTION_APPROVE, key)),
-                InlineKeyboardButton("Reject & replan", callback_data=encode(ACTION_REJECT, key)),
-            ],
-        ]
-    )
-
-
-def swap_keyboard(week_start: date, recipe_ids: list[str]) -> InlineKeyboardMarkup:
-    """One button per cook, to exclude that recipe and replan."""
+def approval_keyboard(week_start: date, *, can_swap: bool = True) -> InlineKeyboardMarkup:
+    """`can_swap` False: nothing is cooked this week, so there is nothing to swap."""
     key = week_start.isoformat()
     rows = [
-        [InlineKeyboardButton(f"Drop {rid[:24]}", callback_data=encode(ACTION_REJECT, rid[:40]))]
-        for rid in recipe_ids
+        [
+            InlineKeyboardButton("View plan", callback_data=encode(ACTION_SHOW_PLAN, key)),
+            InlineKeyboardButton("View list", callback_data=encode(ACTION_SHOW_LIST, key)),
+        ],
     ]
+    if can_swap:
+        rows.append([InlineKeyboardButton("Swap a meal", callback_data=encode(ACTION_SWAP, key))])
+    rows.append(
+        [
+            InlineKeyboardButton("Approve", callback_data=encode(ACTION_APPROVE, key)),
+            InlineKeyboardButton("Reject & replan", callback_data=encode(ACTION_REJECT, key)),
+        ]
+    )
+    return InlineKeyboardMarkup(rows)
+
+
+def swap_keyboard(week_start: date, cooks: list[tuple[date, str]]) -> InlineKeyboardMarkup:
+    """One button per cook, by day and title, plus one to let Monica choose.
+
+    The day rides in the callback, never the recipe id: ids are long enough
+    that the 64-byte limit once cut them, and a cut id excluded nothing.
+    """
+    key = week_start.isoformat()
+    rows = [
+        [InlineKeyboardButton(
+            f"{day:%a} \N{MIDDLE DOT} {title}"[:60],
+            callback_data=encode(ACTION_SWAP_DAY, f"{key}:{day.isoformat()}"),
+        )]
+        for day, title in cooks
+    ]
+    rows.append([InlineKeyboardButton("Monica picks", callback_data=encode(ACTION_SWAP_AUTO, key))])
     rows.append([InlineKeyboardButton("Back", callback_data=encode(ACTION_SHOW_PLAN, key))])
     return InlineKeyboardMarkup(rows)
+
+
+def edits_keyboard(token: str) -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [[
+            InlineKeyboardButton("Apply", callback_data=encode(ACTION_EDITS_APPLY, token)),
+            InlineKeyboardButton("Cancel", callback_data=encode(ACTION_EDITS_CANCEL, token)),
+        ]]
+    )
 
 
 def ingestion_keyboard(staging_key: str, *, similar: bool = False) -> InlineKeyboardMarkup:

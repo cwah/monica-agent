@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from html import escape
 
-from ...models import Concern, GroceryList, MealPlan, Recipe
+from ...models import Concern, GroceryEdit, GroceryList, MealPlan, Recipe
 
 
 def _e(value) -> str:
@@ -83,6 +83,37 @@ def render_attention(concerns: list[Concern], grocery: GroceryList | None) -> st
             f"  \N{BULLET} {_e(line.name)}" + (f" - {_e(line.note)}" if line.note else "")
             for line in review
         ]
+    return "\n".join(lines)
+
+
+def render_changes(swap_note: str, edits: list[GroceryEdit], grocery: GroceryList | None) -> str:
+    """What the human changed while this plan waited - at the top, so the
+    assumption behind "we have it" is in front of them when they approve."""
+    lines: list[str] = []
+    if swap_note:
+        lines.append(f"\N{CLOCKWISE RIGHTWARDS AND LEFTWARDS OPEN CIRCLE ARROWS} {_e(swap_note)}")
+    if edits:
+        if lines:
+            lines.append("")
+        lines.append(_b("Your changes to the list"))
+        lines += [f"  \N{BULLET} {_e(e.describe())}" for e in edits]
+    unapplied = grocery.unapplied_edits if grocery else []
+    if unapplied:
+        lines.append(_i("No longer on the list, so not applied: " + "; ".join(unapplied)))
+    return "\n".join(lines)
+
+
+def render_edits(edits: list[GroceryEdit], orders: list, not_on_list: list[str]) -> str:
+    """The edits read back for one tap to confirm."""
+    lines = [_b("Change the list?")]
+    for edit in edits:
+        where = ""
+        if edit.action.value == "add" and orders:
+            order = orders[min(edit.order or 0, len(orders) - 1)]
+            where = f" - order {order.index + 1}, {order.place_on:%a %b %-d}"
+        lines.append(f"  \N{BULLET} {_e(edit.describe())}{_e(where)}")
+    if not_on_list:
+        lines.append(_i("Not on the list: " + ", ".join(not_on_list)))
     return "\n".join(lines)
 
 

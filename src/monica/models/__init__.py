@@ -15,7 +15,7 @@ from .enums import (
     StorageLocation,
     Vessel,
 )
-from .grocery import GroceryLine, GroceryList, OrderWindow, PantryDraw
+from .grocery import EditAction, GroceryEdit, GroceryLine, GroceryList, OrderWindow, PantryDraw
 from .household import DietaryRule, HouseholdProfile, InfantProfile, StoreProfile
 from .pantry import PantryItem, PantrySnapshot, StapleRule
 from .plan import BusySlot, CookSession, DayLoad, MealPlan, PlannedMeal, RuleViolation
@@ -40,7 +40,9 @@ __all__ = [
     "DayLoad",
     "DietaryRule",
     "Dimension",
+    "EditAction",
     "GroceryCategory",
+    "GroceryEdit",
     "GroceryLine",
     "GroceryList",
     "HouseholdModification",
