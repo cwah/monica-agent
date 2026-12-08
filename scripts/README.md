@@ -613,7 +613,7 @@ before restarting.
 ## Tests
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m pytest -q        # 388 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q        # 401 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py   # one file
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "travel"              # by name
 .venv/bin/ruff check src tests scripts                                # lint; keep it clean

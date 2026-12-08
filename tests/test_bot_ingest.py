@@ -103,7 +103,7 @@ def test_a_pdf_is_parsed_staged_and_saved_with_its_photo(monkeypatch):
     asyncio.run(bot.on_document(update, ctx))
 
     assert "Chinese Braised Chicken" in sent[-1]
-    assert len(llm.complete_calls) == 1          # the text layer was used
+    assert llm.complete_calls and not llm.vision_calls   # the text layer was used
     assert repo.list_recipes() == []             # nothing written before Save
 
     edits, _ = _tap(bot, _save_button(kwargs))

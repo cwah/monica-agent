@@ -7,11 +7,14 @@ a real PDF with a real text layer, printed the way a browser would print one.
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
 
 from monica.ingestion.pdf import TEXT_PER_PAGE_FLOOR, extract_text, ingest_pdf
+from monica.ingestion.vision import ingest_image
+from monica.ingestion.web import parse_json
 
 FIXTURE = Path(__file__).parent / "fixtures" / "braised-chicken.pdf"
 
@@ -104,6 +107,20 @@ def test_source_url_is_recorded_when_given():
 def test_json_in_code_fences_is_handled():
     result = ingest_pdf(FIXTURE, llm=FakeLLM(wrap_in_fences=True))
     assert result.recipe.title == "Chinese Braised Chicken with Mushrooms"
+
+
+@pytest.mark.parametrize("fenced", [False, True])
+def test_a_photo_reads_json_with_or_without_fences(fenced):
+    """The photo path parsed the raw reply while the PDF path stripped fences,
+    so a fenced answer failed only for photos."""
+    result = ingest_image(b"\xff\xd8 not really a jpeg", llm=FakeLLM(wrap_in_fences=fenced))
+    assert result.recipe.title == "Chinese Braised Chicken with Mushrooms"
+    assert result.needs_review
+
+
+@pytest.mark.parametrize("raw", ['{"a": 1}', '```json\n{"a": 1}\n```', '```\n{"a": 1}```', '  {"a": 1}\n'])
+def test_every_importer_shares_one_fence_tolerant_parser(raw):
+    assert parse_json(raw) == {"a": 1}
 
 
 def test_illegible_markers_force_review():
@@ -339,3 +356,73 @@ def test_plain_fish_is_a_protein_but_fish_sauce_and_stock_are_not():
     assert proteins("2 tablespoons fish sauce") == []
     assert proteins("4 cups fish stock") == []
     assert proteins("1 pound shellfish") == []
+
+
+# -- glued ingredient lines --------------------------------------------------
+#
+# A Woks of Life page printed through WP Recipe Maker: the text layer runs the
+# amount, unit and name together ("2tablespoonswater").
+
+GLUED = ["12ouncesboneless skinless chicken breast (thinly sliced)", "2tablespoonswater",
+         "1/4teaspoonsugar", "3 scallions"]
+
+
+class ReviewingLLM(FakeLLM):
+    """Parses verbatim, then answers the review with `review`."""
+
+    def __init__(self, review):
+        super().__init__(dict(PARSED, ingredients=GLUED))
+        self.review = review
+        self.systems: list[str] = []
+
+    def complete(self, system, user, *, json_schema=None):
+        self.systems.append(system)
+        if len(self.systems) == 1:
+            return super().complete(system, user, json_schema=json_schema)
+        return json.dumps({"ingredients": self.review}) if isinstance(self.review, list) else self.review
+
+
+def test_the_prompt_shows_the_glued_lines_and_how_they_should_read():
+    from monica.ingestion.pdf import PDF_PROMPT, REVIEW_PROMPT
+
+    for prompt in (PDF_PROMPT, REVIEW_PROMPT):
+        assert "2tablespoonswater" in prompt
+    assert '"2 tablespoons water"' in PDF_PROMPT and "insert spaces" in REVIEW_PROMPT
+
+
+def test_the_review_adds_the_missing_spaces():
+    llm = ReviewingLLM(["12 ounces boneless skinless chicken breast (thinly sliced)",
+                        "2 tablespoons water", "1/4 teaspoon sugar", "3 scallions"])
+    result = ingest_pdf(FIXTURE, llm=llm)
+
+    assert len(llm.systems) == 2 and "check ingredient lines" in llm.systems[1]
+    names = [(i.quantity.amount, i.quantity.unit.value, i.name) for i in result.recipe.ingredients[1:3]]
+    assert names == [(2, "tbsp", "water"), (Decimal("0.25"), "tsp", "sugar")]
+    assert not result.needs_review
+    assert any("added missing spaces to 3" in w for w in result.warnings)
+
+
+def test_the_review_may_only_add_spaces_never_change_an_amount():
+    llm = ReviewingLLM(["12 ounces boneless skinless chicken breast (thinly sliced)",
+                        "3 tablespoons water",              # amount changed: refused
+                        "1/4 teaspoon sugar", "3 scallions"])
+    result = ingest_pdf(FIXTURE, llm=llm)
+    assert result.recipe.ingredients[1].raw_text == "2tablespoonswater"
+    assert result.needs_review                           # still run together, so flagged
+    assert any("still look run together" in w for w in result.warnings)
+
+
+@pytest.mark.parametrize("review", ["not json", ["only one line"], '{"other": 1}'])
+def test_a_failed_review_keeps_the_parse_and_flags_what_is_still_glued(review):
+    result = ingest_pdf(FIXTURE, llm=ReviewingLLM(review))
+    assert [i.raw_text for i in result.recipe.ingredients] == GLUED
+    assert result.needs_review
+
+
+def test_lines_that_read_fine_are_not_called_glued():
+    from monica.ingestion.pdf import looks_glued
+
+    assert all(looks_glued(line) for line in GLUED[:3])
+    fine = ["2 teaspoons garlic (minced)", "1 (14 oz) can tomatoes", "8 oz mushrooms",
+            "1½ cups water", "2-3 cloves garlic", "1 tbsp oil", "2 large eggs"]
+    assert not any(looks_glued(line) for line in fine)

@@ -12,7 +12,7 @@ store's order windows, and gates on human approval.
 python -m venv .venv && .venv/bin/pip install -e ".[dev]"
 
 .venv/bin/python demo.py                              # whole graph, seed data, no network
-PYTHONPATH=src .venv/bin/python -m pytest -q          # 388 tests, ~10s, no network
+PYTHONPATH=src .venv/bin/python -m pytest -q          # 401 tests, ~10s, no network
 PYTHONPATH=src .venv/bin/python -m pytest -q tests/test_quantity.py
 PYTHONPATH=src .venv/bin/python -m pytest -q -k "season or reheat"
 .venv/bin/ruff check src tests scripts              # clean; keep it that way

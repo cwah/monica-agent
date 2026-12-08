@@ -16,7 +16,7 @@ import json
 from ..integrations.protocols import LLMPort
 from ..models import Cuisine, Recipe, ReheatQuality, SourceType
 from .normalize import parse_ingredient_line
-from .web import EXTRACTION_SCHEMA, IngestionResult, _guess_vessel, _slug
+from .web import EXTRACTION_SCHEMA, IngestionResult, _guess_vessel, _slug, parse_json
 
 VISION_PROMPT = """You read recipes from photographs.
 Return ONLY JSON matching the provided schema.
@@ -44,7 +44,7 @@ def ingest_image(
         image_bytes=image_bytes,
         media_type=media_type,
     )
-    data = json.loads(raw)
+    data = parse_json(raw)
 
     lines = data.get("ingredients", [])
     warnings = []

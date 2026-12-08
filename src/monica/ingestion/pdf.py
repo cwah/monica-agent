@@ -26,22 +26,125 @@ from pathlib import Path
 from ..integrations.protocols import LLMPort
 from ..models import Cuisine, Recipe, ReheatQuality, SourceType
 from .normalize import parse_ingredient_line
-from .web import EXTRACTION_SCHEMA, IngestionResult, _guess_vessel, _slug
+from .web import EXTRACTION_SCHEMA, IngestionResult, _guess_vessel, _slug, parse_json
 
 log = logging.getLogger(__name__)
 
 #: Below this many characters per page, assume there is no usable text layer.
 TEXT_PER_PAGE_FLOOR = 200
 
-PDF_PROMPT = """You extract recipes from the text of a printed page.
+#: A real text layer (The Woks of Life, printed through WP Recipe Maker): the
+#: amount, unit and name are separate spans on the page, and the extracted text
+#: runs them together with no space. Copied verbatim, "2teaspoonsgarlic"
+#: parses as two of something called "teaspoonsgarlic".
+GLUED_EXAMPLE_IN = """12ouncesboneless skinless chicken breast
+(thinly sliced)
+2tablespoonswater
+1/4teaspoonsugar
+2teaspoonsgarlic
+(minced)"""
+
+GLUED_EXAMPLE_OUT = '''"12 ounces boneless skinless chicken breast (thinly sliced)"
+"2 tablespoons water"
+"1/4 teaspoon sugar"
+"2 teaspoons garlic (minced)"'''
+
+PDF_PROMPT = f"""You extract recipes from the text of a printed page.
 
 Return ONLY JSON matching the provided schema.
 Copy ingredient lines VERBATIM, including quantities and fractions - do not
 normalize, convert, scale or round them.
+
+The one exception is spacing. Text pulled from a printed page often loses the
+space between the amount, the unit and the ingredient, and puts a note in
+parentheses on its own line. Restore the spaces and join the note to its
+ingredient; change nothing else. For example, this text:
+
+{GLUED_EXAMPLE_IN}
+
+becomes these ingredient lines:
+
+{GLUED_EXAMPLE_OUT}
+
 The text may include navigation, comments, adverts and the author's preamble;
 ignore all of it and extract only the recipe itself.
 If the page holds more than one recipe, extract the main one.
 If a field is genuinely absent, omit it rather than inventing it."""
+
+REVIEW_PROMPT = f"""You check ingredient lines extracted from a recipe.
+
+Read each line and decide whether it reads as an ingredient line: an amount, a
+unit where there is one, and the ingredient, as separate words. Text pulled
+from a printed page often loses those spaces, for example:
+
+{GLUED_EXAMPLE_IN}
+
+where "2tablespoonswater" should read "2 tablespoons water" and
+"1/4teaspoonsugar" should read "1/4 teaspoon sugar".
+
+Where a line does not make sense, see whether adding spaces fixes it. You may
+ONLY insert spaces: do not change, add, remove or reorder any other character,
+and do not convert or round amounts. Leave a line that already makes sense
+exactly as it is, and leave one that spaces cannot fix as it is too.
+
+Return ONLY JSON: {{"ingredients": [...]}} with the same number of lines, in the
+same order."""
+
+REVIEW_SCHEMA = {
+    "type": "object",
+    "required": ["ingredients"],
+    "properties": {"ingredients": {"type": "array", "items": {"type": "string"}}},
+}
+
+#: An amount run straight into a word ("2tablespoons", "1/4teaspoon"), or a
+#: unit run into the ingredient ("tablespoonswater").
+_GLUED = re.compile(
+    r"^\s*[\d/.½¼¾⅓⅔⅛]+[a-z]"
+    r"|\b(?:cups?|tablespoons?|teaspoons?|tbsp|tsp|ounces?|oz|pounds?|lbs?|grams?|ml)"
+    r"(?=[a-z]{3,})",
+    re.IGNORECASE,
+)
+
+
+def looks_glued(line: str) -> bool:
+    """A line whose amount, unit and name have run together."""
+    return bool(_GLUED.search(line))
+
+
+def _same_but_spacing(a: str, b: str) -> bool:
+    return re.sub(r"\s+", "", a) == re.sub(r"\s+", "", b)
+
+
+def review_ingredients(lines: list[str], llm: LLMPort) -> tuple[list[str], int]:
+    """Have the model read the lines back and add any spaces that are missing.
+
+    The model is trusted with spacing only: a correction is taken only when it
+    is the original with whitespace added or moved, so a review can never
+    change an amount. Returns the lines and how many were fixed; a review that
+    fails or comes back malformed leaves the lines as they were.
+    """
+    if not lines:
+        return lines, 0
+    try:
+        raw = llm.complete(system=REVIEW_PROMPT, user=json.dumps({"ingredients": lines}),
+                           json_schema=REVIEW_SCHEMA)
+        reviewed = parse_json(raw).get("ingredients")
+    except Exception:
+        log.exception("ingredient review failed")
+        return lines, 0
+    if not isinstance(reviewed, list) or len(reviewed) != len(lines):
+        log.warning("ingredient review returned %s lines for %d; ignored",
+                    len(reviewed) if isinstance(reviewed, list) else "no", len(lines))
+        return lines, 0
+    out, fixed = [], 0
+    for old, new in zip(lines, reviewed, strict=True):
+        new = " ".join(str(new).split())
+        if new != old and _same_but_spacing(old, new):
+            out.append(new)
+            fixed += 1
+        else:
+            out.append(old)
+    return out, fixed
 
 VISION_PDF_PROMPT = """You read recipes from scanned or photographed pages.
 
@@ -227,8 +330,15 @@ def ingest_pdf(
         )
         method, needs_review = "pdf-vision", True
 
-    data = json.loads(_strip_fences(raw))
+    data = parse_json(raw)
     lines = data.get("ingredients", [])
+    lines, fixed = review_ingredients(lines, llm)
+    if fixed:
+        warnings.append(f"added missing spaces to {fixed} ingredient line(s) - worth a glance")
+    still_glued = [line for line in lines if looks_glued(line)]
+    if still_glued:
+        warnings.append(f"some ingredient lines still look run together: {still_glued[0]!r}")
+        needs_review = True
     if any("ILLEGIBLE" in line for line in lines):
         warnings.append("some ingredient text was illegible and is marked ILLEGIBLE")
         needs_review = True
@@ -256,11 +366,3 @@ def ingest_pdf(
     )
     return IngestionResult(recipe=recipe, method=method, needs_review=needs_review, warnings=warnings)
 
-
-def _strip_fences(raw: str) -> str:
-    """Models wrap JSON in ``` fences often enough to be worth handling."""
-    text = raw.strip()
-    if text.startswith("```"):
-        text = re.sub(r"^```[a-z]*\s*", "", text)
-        text = re.sub(r"\s*```$", "", text)
-    return text

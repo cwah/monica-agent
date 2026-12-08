@@ -24,6 +24,18 @@ from .normalize import parse_ingredient_line
 
 log = logging.getLogger(__name__)
 
+
+def parse_json(raw: str) -> dict:
+    """A model's JSON answer. Models wrap JSON in ``` fences often enough to be
+    worth handling, and every importer must, or one path fails on the first
+    backtick while the others work."""
+    text = raw.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```[a-z]*\s*", "", text)
+        text = re.sub(r"\s*```$", "", text)
+    return json.loads(text)
+
+
 EXTRACTION_SCHEMA = {
     "type": "object",
     "required": ["title", "servings", "ingredients", "instructions"],
@@ -120,7 +132,7 @@ def ingest_url(url: str, *, llm: LLMPort | None = None, session=None) -> Ingesti
         warnings.append("page body was very short - possible paywall or bot wall")
 
     raw = llm.complete(system=EXTRACTION_PROMPT, user=page_text[:60_000], json_schema=EXTRACTION_SCHEMA)
-    data = json.loads(raw)
+    data = parse_json(raw)
 
     recipe = _build(
         url,
