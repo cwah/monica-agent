@@ -209,10 +209,12 @@ advisories carried to the human.
 
 ## Working in this repo
 
-- `seed/` is the source of truth for household config and the starting recipe
-  library, and doubles as the test fixture, so schema drift fails loudly.
-  `seed/local.yaml` is gitignored and deep-merged over `household.yaml` for
-  anything private.
+- `seed/` holds an **invented sample** household, recipe library and pantry,
+  and doubles as the test fixture, so schema drift fails loudly. The real
+  household's files live in `seed/private/` (gitignored, same file names, plus
+  `local.yaml` deep-merged over `household.yaml`); the loader prefers them when
+  present, and `tests/conftest.py` pins every test to the sample. The repo is
+  public: real notes, names, places and order history never go in `seed/`.
 - **Tests that assert the absence of a specific recipe, or depend on which
   recipes the planner happens to pick, stop testing anything the moment scoring
   or the library changes.** This has already happened twice. Construct the

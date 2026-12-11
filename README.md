@@ -192,16 +192,17 @@ seed/                 household.yaml, pantry.yaml, recipes.yaml
 
 ## Seed data
 
-`seed/` is the single source of truth for household data. It supersedes the
-markdown notes this project started from, which have been removed:
+`seed/` holds an invented sample household, in the shape a real one takes:
 
-- **`recipes.yaml`** — 15 recipes from the NYT Cooking "On Rotation" folder, with
-  the private notes from each recipe page encoded as `modifications`.
-- **`pantry.yaml`** — staples with cadences derived from ~6 months of real Whole
-  Foods order history, so `StapleRule.is_due` is empirical rather than guessed.
+- **`recipes.yaml`** — published recipes, with household notes encoded as
+  `modifications`.
+- **`pantry.yaml`** — recurring staples with cadences, and stock believed on hand.
 - **`household.yaml`** — the dietary rules, cooking rhythm and store windows.
 
-The seed is also the test fixture, so schema drift fails loudly.
+The sample is also the test fixture, so schema drift fails loudly. A real
+household's files go in `seed/private/` under the same names. That directory is
+gitignored, and the loader reads it in place of the sample whenever it exists;
+the tests never do.
 
 ## Two things that bite
 
@@ -349,8 +350,8 @@ weights in `graph/nodes/planner.py` or the recipe metadata driving a bad outcome
 Copy `.env.example` to `.env`. Everything is read through
 `config.Settings`; secrets never enter the seed files or Notion.
 
-Copy `seed/local.example.yaml` to `seed/local.yaml` for anything that should not
-be in version control. It is gitignored, optional, and deep-merged over
+Copy `seed/local.example.yaml` to `seed/private/local.yaml` for anything that
+should not be in version control. It is gitignored, optional, and deep-merged over
 `household.yaml` at load time, so it only needs the keys you want to override —
 currently the store's street address. A fresh clone without it loads a valid
 profile with an empty address.

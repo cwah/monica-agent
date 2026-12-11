@@ -7,8 +7,8 @@ Two distinct concepts, easy to conflate:
 - `StapleRule` - something bought on a rhythm regardless of recipes (yogurt,
   eggs, granola). Added to the grocery list when due.
 
-The cadences in the seed data were derived from real Whole Foods order history,
-so `StapleRule.is_due` is doing empirical work, not guessing.
+A household's cadences are derived from its own order history, so
+`StapleRule.is_due` is doing empirical work, not guessing.
 """
 
 from __future__ import annotations

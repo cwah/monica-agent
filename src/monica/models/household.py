@@ -58,7 +58,7 @@ class InfantProfile(BaseModel):
 
 class StoreProfile(BaseModel):
     name: str = "Whole Foods Market"
-    location: str = "Downtown"
+    location: str = ""
     address: str = ""
     fulfillment: Literal["pickup", "delivery"] = "pickup"
     #: Weekday numbers (Mon=0) on which an order may be placed.

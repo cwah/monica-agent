@@ -26,7 +26,12 @@ from ..models import (
 )
 from ..models.recipe import HouseholdModification
 
-SEED_DIR = Path(__file__).resolve().parents[3] / "seed"
+SAMPLE_DIR = Path(__file__).resolve().parents[3] / "seed"
+#: The real household's files, gitignored. When present they are what the demo,
+#: the health check and the runner read; the committed files beside them are an
+#: invented sample, and the only thing the tests ever see.
+PRIVATE_DIR = SAMPLE_DIR / "private"
+SEED_DIR = PRIVATE_DIR if PRIVATE_DIR.is_dir() else SAMPLE_DIR
 
 
 def _quantity(raw: dict[str, Any] | None) -> Quantity:
@@ -80,7 +85,7 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
 
 
 def load_household(path: Path | None = None) -> HouseholdProfile:
-    """Load the household profile, applying `seed/local.yaml` if it exists.
+    """Load the household profile, applying `local.yaml` if it exists.
 
     The local file is gitignored and holds anything that should not be in version
     control - the street address, and later any machine-specific overrides. It is
